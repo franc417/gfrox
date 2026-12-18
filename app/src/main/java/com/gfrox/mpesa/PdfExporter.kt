@@ -1,13 +1,9 @@
 package com.gfrox.mpesa
 
-import android.content.ContentValues
 import android.content.Context
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
-import android.net.Uri
-import android.os.Environment
-import android.provider.MediaStore
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -16,44 +12,59 @@ import java.util.Date
 import java.util.Locale
 
 object PdfExporter {
-    private const val W = 595
-    private const val H = 842
+    // A4 landscape so all columns fit
+    private const val W = 842
+    private const val H = 595
     private const val M = 36f
-    private val colX = listOf(M, 150f, 260f, 410f)
-    private val fmt = SimpleDateFormat("dd MMM yyyy, h:mm a", Locale.ENGLISH)
+    private val colX = listOf(36f, 112f, 170f, 320f, 405f, 475f, 580f, 685f)
+    private val colW = listOf(72f, 54f, 146f, 81f, 66f, 101f, 101f, 120f)
+    private val fmt = SimpleDateFormat("dd MMM yy, h:mm a", Locale.ENGLISH)
 
     private class Writer(val doc: PdfDocument) {
         var pageNo = 0
         var page: PdfDocument.Page? = null
         var y = 0f
-        val text = Paint().apply { textSize = 10f; isAntiAlias = true }
+        val text = Paint().apply { textSize = 8f; isAntiAlias = true }
         val bold = Paint(text).apply { typeface = Typeface.DEFAULT_BOLD }
-        val heading = Paint(text).apply { textSize = 13f; typeface = Typeface.DEFAULT_BOLD }
-        val title = Paint(text).apply { textSize = 18f; typeface = Typeface.DEFAULT_BOLD }
+        val heading = Paint(text).apply { textSize = 12f; typeface = Typeface.DEFAULT_BOLD }
+        val title = Paint(text).apply { textSize = 16f; typeface = Typeface.DEFAULT_BOLD }
+        val warn = Paint(text).apply { color = 0xFFC62828.toInt() }
         val rule = Paint().apply { strokeWidth = 0.5f; color = 0xFF999999.toInt() }
 
         fun newPage() {
             page?.let { doc.finishPage(it) }
             pageNo++
             page = doc.startPage(PdfDocument.PageInfo.Builder(W, H, pageNo).create())
-            y = M + 10f
+            y = M + 6f
         }
 
         fun ensure(space: Float) { if (page == null || y + space > H - M) newPage() }
 
-        fun line(s: String, p: Paint, advance: Float = 16f) {
+        fun line(s: String, p: Paint, advance: Float = 14f) {
             ensure(advance)
             page!!.canvas.drawText(s, M, y, p)
             y += advance
         }
 
-        fun row(cols: List<String>, p: Paint) {
-            ensure(20f)
+        fun fit(s: String, p: Paint, max: Float): String {
+            if (p.measureText(s) <= max) return s
+            var t = s
+            while (t.isNotEmpty() && p.measureText("$t..") > max) t = t.dropLast(1)
+            return "$t.."
+        }
+
+        fun row(cols: List<String>, p: Paint, note: String? = null) {
+            ensure(if (note != null) 30f else 18f)
             val c = page!!.canvas
-            cols.forEachIndexed { i, s -> c.drawText(s, colX[i], y, p) }
-            y += 5f
+            cols.forEachIndexed { i, s -> c.drawText(fit(s, p, colW[i] - 4f), colX[i], y, p) }
+            y += 4f
+            if (note != null) {
+                y += 7f
+                c.drawText("   > $note", colX[0], y, warn)
+                y += 3f
+            }
             c.drawLine(M, y, W - M, y, rule)
-            y += 13f
+            y += 11f
         }
 
         fun finish() { page?.let { doc.finishPage(it) } }
@@ -61,43 +72,66 @@ object PdfExporter {
 
     private fun money(v: Double) = String.format(Locale.US, "%,.2f", v)
 
+    private fun status(t: Tx) = when (t.trust) {
+        Trust.VERIFIED -> "Verified"
+        Trust.CHECK -> "Check"
+        Trust.FLAGGED -> "FLAGGED"
+    }
+
+    private fun numOrAcct(t: Tx) = if (t.account.isNotEmpty()) "acct ${t.account}" else t.number
+
+    private val header = listOf("Code", "Type", "Name", "Number / Account", "Amount (KES)", "Transaction time", "Received on phone", "Status")
+
+    private fun cells(t: Tx) = listOf(
+        t.code, t.type.label, t.name, numOrAcct(t), money(t.amount),
+        fmt.format(Date(t.txTime)), fmt.format(Date(t.receivedTime)), status(t)
+    )
+
     fun export(ctx: Context, txs: List<Tx>, from: LocalDate, to: LocalDate): File {
         val dir = File(ctx.cacheDir, "reports").apply { mkdirs() }
         val file = File(dir, "mpesa_report_${from}_to_${to}.pdf")
         val doc = PdfDocument()
         val w = Writer(doc)
+        val good = txs.filter { it.trust != Trust.FLAGGED }
+        val flagged = txs.filter { it.trust == Trust.FLAGGED }
+
         w.newPage()
-        w.line("M-PESA Transaction Report", w.title, 24f)
-        w.line("Period: $from to $to", w.text)
-        w.line("Generated: ${fmt.format(Date())}", w.text, 22f)
+        w.line("M-PESA Transaction Report", w.title, 22f)
+        w.line("Period: $from to $to      Generated: ${fmt.format(Date())}", w.text)
+        w.line("Status: Verified = sent by MPESA and phone time matches message time.  Check = sent by MPESA but time differs or code repeats.  FLAGGED = not from MPESA / duplicate (excluded from totals).", w.text, 18f)
+
+        w.line("Summary by type", w.heading, 16f)
+        for (k in listOf(Kind.SENT, Kind.RECEIVED)) {
+            for (t in TxType.values()) {
+                val l = good.filter { it.kind == k && it.type == t }
+                if (l.isNotEmpty()) {
+                    w.line("${if (k == Kind.SENT) "Sent" else "Received"} - ${t.label}: ${l.size} transaction(s), KES ${money(l.sumOf { it.amount })}", w.text, 12f)
+                }
+            }
+        }
+        w.y += 8f
 
         for (kind in listOf(Kind.SENT, Kind.RECEIVED)) {
-            val list = txs.filter { it.kind == kind }
+            val list = good.filter { it.kind == kind }
             val label = if (kind == Kind.SENT) "SENT" else "RECEIVED"
-            w.ensure(70f)
-            w.line("$label  (${list.size} transactions, total KES ${money(list.sumOf { it.amount })})", w.heading, 20f)
-            w.row(listOf("Code", "Amount (KES)", "Transaction date/time", "Received on phone"), w.bold)
+            w.ensure(60f)
+            w.line("$label  (${list.size} transactions, total KES ${money(list.sumOf { it.amount })})", w.heading, 16f)
+            w.row(header, w.bold)
             if (list.isEmpty()) w.line("No transactions in this period.", w.text)
-            list.forEach {
-                w.row(listOf(it.code, money(it.amount), fmt.format(Date(it.txTime)), fmt.format(Date(it.receivedTime))), w.text)
-            }
-            w.y += 14f
+            list.forEach { w.row(cells(it), w.text, it.note.ifEmpty { null }) }
+            w.y += 10f
         }
+
+        if (flagged.isNotEmpty()) {
+            w.ensure(60f)
+            w.line("FLAGGED MESSAGES (${flagged.size}) - not counted in totals", w.heading, 16f)
+            w.row(header, w.bold)
+            flagged.forEach { w.row(cells(it), w.text, it.note.ifEmpty { null }) }
+        }
+
         w.finish()
         FileOutputStream(file).use { doc.writeTo(it) }
         doc.close()
         return file
-    }
-
-    /** Copies the PDF into the public Downloads folder (Android 10+). */
-    fun saveToDownloads(ctx: Context, file: File): Uri? {
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, file.name)
-            put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-        }
-        val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-        ctx.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
-        return uri
     }
 }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -25,6 +26,7 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.LocalDate
@@ -41,6 +43,10 @@ class MainActivity : ComponentActivity() {
 
 private val uiFmt = SimpleDateFormat("dd/MM/yy h:mm a", Locale.ENGLISH)
 private fun money(v: Double) = String.format(Locale.US, "%,.2f", v)
+private fun who(t: Tx): String {
+    val num = if (t.account.isNotEmpty()) "acct ${t.account}" else t.number
+    return listOf(t.name, num).filter { it.isNotBlank() }.joinToString(" · ")
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,6 +88,16 @@ fun App() {
         if (granted) generate() else toast(ctx, "SMS permission is required to build the report")
     }
 
+    var pendingFile by remember { mutableStateOf<File?>(null) }
+    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val f = pendingFile
+        if (uri != null && f != null) {
+            runCatching {
+                ctx.contentResolver.openOutputStream(uri)?.use { o -> f.inputStream().use { it.copyTo(o) } }
+            }.onSuccess { toast(ctx, "Saved") }.onFailure { toast(ctx, "Could not save the file") }
+        }
+    }
+
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -112,39 +128,62 @@ fun App() {
 
         txs?.let { list ->
             Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    val file = PdfExporter.export(ctx, list, from!!, to!!)
-                    PdfExporter.saveToDownloads(ctx, file)
-                    toast(ctx, "Saved to Downloads")
-                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "application/pdf"
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    ctx.startActivity(Intent.createChooser(send, "Share report"))
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Export PDF") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        val file = PdfExporter.export(ctx, list, from!!, to!!)
+                        pendingFile = file
+                        saveLauncher.launch(file.name)
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Save to Files") }
+                OutlinedButton(
+                    onClick = {
+                        val file = PdfExporter.export(ctx, list, from!!, to!!)
+                        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/pdf"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        ctx.startActivity(Intent.createChooser(send, "Share report"))
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Share PDF") }
+            }
 
+            val good = list.filter { it.trust != Trust.FLAGGED }
+            val flagged = list.filter { it.trust == Trust.FLAGGED }
             LazyColumn(Modifier.fillMaxSize()) {
+                if (flagged.isNotEmpty()) {
+                    item {
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            "⚠ Flagged (${flagged.size}) – not from the MPESA sender, or reuses a code. Not counted in totals.",
+                            fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFFC62828)
+                        )
+                        HorizontalDivider()
+                    }
+                    items(flagged) { TxCard(it) }
+                }
                 for (kind in listOf(Kind.SENT, Kind.RECEIVED)) {
-                    val rows = list.filter { it.kind == kind }
+                    val rows = good.filter { it.kind == kind }
                     item {
                         Spacer(Modifier.height(14.dp))
                         Text(
                             "${if (kind == Kind.SENT) "Sent" else "Received"} (${rows.size}) – KES ${money(rows.sumOf { it.amount })}",
                             fontWeight = FontWeight.Bold, fontSize = 16.sp
                         )
-                        TableRow("Code", "Amount", "Date/time", "Received", bold = true)
+                        if (rows.isNotEmpty()) {
+                            Text(
+                                rows.groupBy { it.type }.entries.joinToString("  ·  ") { "${it.key.label} ${it.value.size}" },
+                                fontSize = 11.sp
+                            )
+                        }
                         HorizontalDivider()
                     }
                     if (rows.isEmpty()) item { Text("No transactions", fontSize = 12.sp) }
-                    items(rows) { t ->
-                        TableRow(t.code, money(t.amount), uiFmt.format(Date(t.txTime)), uiFmt.format(Date(t.receivedTime)))
-                        HorizontalDivider()
-                    }
+                    items(rows) { TxCard(it) }
                 }
             }
         }
@@ -191,14 +230,22 @@ fun App() {
 }
 
 @Composable
-private fun TableRow(a: String, b: String, c: String, d: String, bold: Boolean = false) {
-    val w = if (bold) FontWeight.Bold else FontWeight.Normal
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Text(a, Modifier.weight(1.2f), fontSize = 11.sp, fontWeight = w)
-        Text(b, Modifier.weight(1f), fontSize = 11.sp, fontWeight = w)
-        Text(c, Modifier.weight(1.4f), fontSize = 11.sp, fontWeight = w)
-        Text(d, Modifier.weight(1.4f), fontSize = 11.sp, fontWeight = w)
+private fun TxCard(t: Tx) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            Text(t.code, Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("KES ${money(t.amount)}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        }
+        Text("${t.type.label}  ·  ${who(t)}", fontSize = 12.sp)
+        Text("Message time: ${uiFmt.format(Date(t.txTime))}", fontSize = 11.sp)
+        Text("Phone received: ${uiFmt.format(Date(t.receivedTime))}", fontSize = 11.sp)
+        when (t.trust) {
+            Trust.VERIFIED -> Text("✓ Verified (sent by MPESA, times match)", fontSize = 11.sp, color = Color(0xFF2E7D32))
+            Trust.CHECK -> Text("⚠ Check: ${t.note}", fontSize = 11.sp, color = Color(0xFFEF6C00))
+            Trust.FLAGGED -> Text("✗ Suspicious: ${t.note}", fontSize = 11.sp, color = Color(0xFFC62828))
+        }
     }
+    HorizontalDivider()
 }
 
 private fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
