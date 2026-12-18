@@ -38,6 +38,7 @@ object Verifier {
         val topCreator = creatorCounts.maxByOrNull { it.value }?.key
         val outOfOrder = findOutOfOrder(sample, now)
         val expectOrder = enough && outOfOrder.size <= 0.15 * n
+        val trailBreaks = balanceTrailBreaks(list)
         val versions = list.groupBy { it.code }.mapValues { e -> e.value.map { Ledger.hash(it.body) }.toSet().size }
 
         return list.map { t ->
@@ -52,6 +53,7 @@ object Verifier {
             if (cl.isNotEmpty() && KNOWN_FORGERS.any { it in cl }) hard += "Written into the inbox by '${t.creator}', a fake-SMS app"
             if (!witnessed && t.code in witnessedCodes) hard += "Code ${t.code} was received live with different text"
             if (t.receivedTime > now + 5 * MIN) hard += "Dated in the future"
+            if (t.code in trailBreaks) hard += "Balance trail skips this message: the messages before and after it add up without it"
 
             if (fromInbox) {
                 if (expectSent && t.dateSent <= 0) soft += "No network timestamp (date_sent); real messages on this phone have one"
@@ -90,6 +92,23 @@ object Verifier {
                 reasons = hard.map { "✗ $it" } + soft.map { "⚠ $it" } + good.map { "✓ $it" }
             )
         }
+    }
+
+    /**
+     * Every genuine message states the new balance. If the message before and the message after
+     * add up perfectly WITHOUT this one, but neither links to it, this one was never part of the account.
+     */
+    private fun balanceTrailBreaks(list: List<Tx>): Set<String> {
+        val chain = list.filter { isGenuine(it.sender) && it.balance != null && it.type != TxType.POCHI }
+            .sortedWith(compareBy({ it.txTime }, { it.receivedTime }))
+        fun delta(t: Tx) = if (t.kind == Kind.RECEIVED) t.amount else -(t.amount + t.fee)
+        fun fits(a: Tx, b: Tx) = abs((a.balance!! + delta(b)) - b.balance!!) < 0.015
+        val out = HashSet<String>()
+        for (i in 1 until chain.size - 1) {
+            val p = chain[i - 1]; val c = chain[i]; val nx = chain[i + 1]
+            if (!fits(p, c) && !fits(c, nx) && fits(p, nx)) out += c.code
+        }
+        return out
     }
 
     /** Rows whose date is older than rows saved before them: the footprint of a back-dated insert. */

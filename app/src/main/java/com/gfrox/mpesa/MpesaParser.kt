@@ -34,7 +34,8 @@ data class Tx(
     val protocol: Int = -1,
     val creator: String = "",        // app that wrote the row into the inbox
     val witnessed: Boolean = false,  // seen arriving live by our receiver
-    val reasons: List<String> = emptyList()
+    val reasons: List<String> = emptyList(),
+    val fee: Double = 0.0            // "Transaction cost" charged on this message
 )
 
 object MpesaParser {
@@ -54,6 +55,9 @@ object MpesaParser {
     private val receivedNoNumRe = Regex("received\\s+Ksh\\s?[\\d,.]+\\s+from\\s+(.+?)\\s+on\\s+\\d{1,2}/", I)
 
     private val balanceRe = Regex("balance is Ksh\\s?([\\d,]+(?:\\.\\d+)?)", I)
+
+    private val feeRe = Regex("Transaction cost,?\\s*Ksh\\s?([\\d,]+(?:\\.\\d+)?)", I)
+    private val genericRe = Regex("(?:to|from)\\s+(.+?)\\s+on\\s+\\d{1,2}/", I)
 
     private val receivedKeys = listOf("you have received", "received ksh")
     private val sentKeys = listOf("sent to", "paid to", "bought", "withdraw", "give ksh")
@@ -130,10 +134,14 @@ object MpesaParser {
             }
         }
 
+        if (type == TxType.OTHER && name.isBlank()) {
+            genericRe.find(text)?.let { name = it.groupValues[1] }
+        }
+        val fee = feeRe.find(text)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
         val balance = balanceRe.find(text)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
         return Tx(
             code, kind, type, amount, txTime, receivedAt, name.trim().trimEnd('.'), number, account.trim(), sender,
-            body = text, balance = balance
+            body = text, balance = balance, fee = fee
         )
     }
 }

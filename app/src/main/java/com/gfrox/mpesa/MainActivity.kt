@@ -4,7 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -24,6 +27,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -172,6 +178,13 @@ fun HomeScreen() {
     val tick by TxBus.ticks.collectAsState()
     var all by remember { mutableStateOf<List<Tx>>(emptyList()) }
     var inspect by remember { mutableStateOf<Tx?>(null) }
+    var resumeTick by remember { mutableStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) resumeTick++ }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     LaunchedEffect(tick) {
         suspend fun load() {
@@ -229,6 +242,26 @@ fun HomeScreen() {
             else "○ Live monitor off – allow SMS permission",
             fontSize = 11.sp, color = if (liveOn) green else red
         )
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val ignoringBattery = resumeTick >= 0 && pm.isIgnoringBatteryOptimizations(ctx.packageName)
+        if (!ignoringBattery) {
+            Spacer(Modifier.height(8.dp))
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Keep the live monitor awake", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(
+                        "Phones often put apps to sleep, and a sleeping app misses messages as they arrive. Exempt this app so every message is confirmed live.",
+                        fontSize = 11.sp
+                    )
+                    TextButton(onClick = {
+                        ctx.startActivity(
+                            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }) { Text("Allow") }
+                }
+            }
+        }
         if (recentFlagged > 0) {
             Spacer(Modifier.height(6.dp))
             Text("⚠ $recentFlagged suspicious message(s) in the last 60 days. Tap a message to see why.", fontSize = 12.sp, color = red)
