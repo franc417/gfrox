@@ -60,7 +60,7 @@ object PdfExporter {
             y += 4f
             if (note != null) {
                 y += 7f
-                c.drawText("   > $note", colX[0], y, warn)
+                c.drawText(fit("   > $note", warn, W - 2 * M), colX[0], y, warn)
                 y += 3f
             }
             c.drawLine(M, y, W - M, y, rule)
@@ -73,7 +73,7 @@ object PdfExporter {
     private fun money(v: Double) = String.format(Locale.US, "%,.2f", v)
 
     private fun status(t: Tx) = when (t.trust) {
-        Trust.VERIFIED -> "Verified"
+        Trust.VERIFIED -> if (t.witnessed) "Live-verified" else "Verified"
         Trust.CHECK -> "Check"
         Trust.FLAGGED -> "FLAGGED"
     }
@@ -98,7 +98,7 @@ object PdfExporter {
         w.newPage()
         w.line("M-PESA Transaction Report", w.title, 22f)
         w.line("Period: $from to $to      Generated: ${fmt.format(Date())}", w.text)
-        w.line("Status: Verified = sent by MPESA and phone time matches message time.  Check = sent by MPESA but time differs or code repeats.  FLAGGED = not from MPESA / duplicate (excluded from totals).", w.text, 18f)
+        w.line("Status: Live-verified = seen arriving on this phone.  Verified = no anomalies.  Check = one warning sign.  FLAGGED = likely fake or duplicate (excluded from totals).", w.text, 18f)
 
         w.line("Summary by type", w.heading, 16f)
         for (k in listOf(Kind.SENT, Kind.RECEIVED)) {

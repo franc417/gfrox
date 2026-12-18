@@ -25,7 +25,16 @@ data class Tx(
     val account: String,     // paybill account number
     val sender: String,      // SMS sender id as stored on the phone
     val trust: Trust = Trust.VERIFIED,
-    val note: String = ""
+    val note: String = "",
+    val body: String = "",
+    val balance: Double? = null,
+    val rowId: Long = -1,            // _id in the SMS database (-1 = not in inbox)
+    val dateSent: Long = 0,          // network (SMSC) timestamp; forgers usually leave it 0
+    val serviceCenter: String = "",
+    val protocol: Int = -1,
+    val creator: String = "",        // app that wrote the row into the inbox
+    val witnessed: Boolean = false,  // seen arriving live by our receiver
+    val reasons: List<String> = emptyList()
 )
 
 object MpesaParser {
@@ -43,6 +52,8 @@ object MpesaParser {
     private val airtimeRe = Regex("airtime for $NUM", I)
     private val receivedRe = Regex("received\\s+Ksh\\s?[\\d,.]+\\s+from\\s+(.+?)\\s+$NUM\\s+on\\s+\\d", I)
     private val receivedNoNumRe = Regex("received\\s+Ksh\\s?[\\d,.]+\\s+from\\s+(.+?)\\s+on\\s+\\d{1,2}/", I)
+
+    private val balanceRe = Regex("balance is Ksh\\s?([\\d,]+(?:\\.\\d+)?)", I)
 
     private val receivedKeys = listOf("you have received", "received ksh")
     private val sentKeys = listOf("sent to", "paid to", "bought", "withdraw", "give ksh")
@@ -119,6 +130,10 @@ object MpesaParser {
             }
         }
 
-        return Tx(code, kind, type, amount, txTime, receivedAt, name.trim().trimEnd('.'), number, account.trim(), sender)
+        val balance = balanceRe.find(text)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
+        return Tx(
+            code, kind, type, amount, txTime, receivedAt, name.trim().trimEnd('.'), number, account.trim(), sender,
+            body = text, balance = balance
+        )
     }
 }
