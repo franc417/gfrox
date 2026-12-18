@@ -52,6 +52,20 @@ fun App() {
     var picking by remember { mutableStateOf(0) } // 0 none, 1 from, 2 to
     var txs by remember { mutableStateOf<List<Tx>?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var update by remember { mutableStateOf<UpdateInfo?>(null) }
+    var updating by remember { mutableStateOf(false) }
+
+    fun checkUpdate(manual: Boolean) {
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { Updater.check(ctx) } }
+            update = r.getOrNull()
+            if (manual) {
+                if (r.isFailure) toast(ctx, "Could not check for updates")
+                else if (r.getOrNull() == null) toast(ctx, "You have the latest version")
+            }
+        }
+    }
+    LaunchedEffect(Unit) { checkUpdate(false) }
 
     fun generate() {
         val f = from; val t = to
@@ -69,7 +83,13 @@ fun App() {
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("M-PESA Report", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("M-PESA Report", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text("Build ${Updater.currentBuild(ctx)}", fontSize = 11.sp)
+            }
+            TextButton(onClick = { checkUpdate(true) }) { Text("Check for updates") }
+        }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { picking = 1 }, modifier = Modifier.weight(1f)) {
@@ -128,6 +148,28 @@ fun App() {
                 }
             }
         }
+    }
+
+    update?.let { u ->
+        AlertDialog(
+            onDismissRequest = { if (!updating) update = null },
+            title = { Text("Update available") },
+            text = { Text(if (updating) "Downloading…" else "Build ${u.build} is ready. Download and install it now?") },
+            confirmButton = {
+                TextButton(enabled = !updating, onClick = {
+                    scope.launch {
+                        updating = true
+                        val f = withContext(Dispatchers.IO) { runCatching { Updater.download(ctx, u) } }
+                        updating = false
+                        f.getOrNull()?.let {
+                            if (!Updater.install(ctx, it)) toast(ctx, "Allow installs from this app, then tap Update again")
+                            else update = null
+                        } ?: toast(ctx, "Download failed")
+                    }
+                }) { Text("Update") }
+            },
+            dismissButton = { TextButton(enabled = !updating, onClick = { update = null }) { Text("Later") } }
+        )
     }
 
     if (picking != 0) {
