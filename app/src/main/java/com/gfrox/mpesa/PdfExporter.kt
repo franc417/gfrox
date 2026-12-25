@@ -72,10 +72,12 @@ object PdfExporter {
 
     private fun money(v: Double) = String.format(Locale.US, "%,.2f", v)
 
-    private fun status(t: Tx) = when (t.trust) {
-        Trust.VERIFIED -> if (t.witnessed) "Live-verified" else "Verified"
-        Trust.CHECK -> "Check"
-        Trust.FLAGGED -> "FLAGGED"
+    private fun status(t: Tx) = when {
+        t.reversed -> "Reversed"
+        t.trust == Trust.FLAGGED -> "FLAGGED"
+        t.trust == Trust.CHECK -> "Check"
+        t.witnessed -> "Live-verified"
+        else -> "Verified"
     }
 
     private fun numOrAcct(t: Tx) = if (t.account.isNotEmpty()) "acct ${t.account}" else t.number
@@ -98,24 +100,29 @@ object PdfExporter {
         w.newPage()
         w.line("M-PESA Transaction Report", w.title, 22f)
         w.line("Period: $from to $to      Generated: ${fmt.format(Date())}", w.text)
-        w.line("Status: Live-verified = seen arriving on this phone.  Verified = no anomalies.  Check = one warning sign.  FLAGGED = likely fake or duplicate (excluded from totals).", w.text, 18f)
+        w.line("Status: Live-verified = seen arriving on this phone.  Verified = no anomalies.  Check = one warning sign.  FLAGGED = likely fake. Flagged, reversed and savings transfers are not counted in totals.", w.text, 18f)
 
-        w.line("Summary by type", w.heading, 16f)
-        for (k in listOf(Kind.SENT, Kind.RECEIVED)) {
+        w.line("Summary", w.heading, 16f)
+        val moneyIn = good.filter { it.kind == Kind.RECEIVED && it.counts }.sumOf { it.amount }
+        val moneyOut = good.filter { it.kind == Kind.SENT && it.counts }.sumOf { it.amount }
+        val fees = good.filter { it.counts }.sumOf { it.fee }
+        w.line("Money in KES ${money(moneyIn)}     Money out KES ${money(moneyOut)}     Transaction costs KES ${money(fees)}", w.bold, 14f)
+        for (k in listOf(Kind.RECEIVED, Kind.SENT)) {
             for (t in TxType.values()) {
-                val l = good.filter { it.kind == k && it.type == t }
+                val l = good.filter { it.kind == k && it.type == t && it.counts }
                 if (l.isNotEmpty()) {
-                    w.line("${if (k == Kind.SENT) "Sent" else "Received"} - ${t.label}: ${l.size} transaction(s), KES ${money(l.sumOf { it.amount })}", w.text, 12f)
+                    w.line("${if (k == Kind.SENT) "Out" else "In"} - ${t.label}: ${l.size} transaction(s), KES ${money(l.sumOf { it.amount })}", w.text, 12f)
                 }
             }
         }
         w.y += 8f
 
-        for (kind in listOf(Kind.SENT, Kind.RECEIVED)) {
+        for (kind in listOf(Kind.RECEIVED, Kind.SENT)) {
             val list = good.filter { it.kind == kind }
-            val label = if (kind == Kind.SENT) "SENT" else "RECEIVED"
+            val label = if (kind == Kind.SENT) "MONEY OUT" else "MONEY IN"
+            val counted = list.filter { it.counts }
             w.ensure(60f)
-            w.line("$label  (${list.size} transactions, total KES ${money(list.sumOf { it.amount })})", w.heading, 16f)
+            w.line("$label  (${counted.size} counted, total KES ${money(counted.sumOf { it.amount })})", w.heading, 16f)
             w.row(header, w.bold)
             if (list.isEmpty()) w.line("No transactions in this period.", w.text)
             list.forEach { w.row(cells(it), w.text, it.note.ifEmpty { null }) }

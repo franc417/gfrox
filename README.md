@@ -1,10 +1,29 @@
-# gfrox – M-PESA Report
+# M-PESA Report
 
-Android app that reads M-PESA SMS messages and produces a report for a chosen date range.
+An Android app that reads the M-PESA messages on your phone, checks how far each one can be trusted, and keeps
+your records. Everything stays on the phone; the only network use is checking for and downloading updates.
 
-- Pick **From** / **To** dates from a calendar picker
-- Transactions are split into **Sent** and **Received** tables
-- Columns: transaction code, amount, transaction date/time, time received on the phone
-- **Export PDF** saves to Downloads and opens the share sheet
+## What it does
 
-Requires Android 10+ and the READ_SMS permission. Build: push to `main`; the APK is attached to the GitHub Actions run.
+- **Home:** balance, today's money in and out, latest transactions.
+- **Pay:** prepares Send money, Till, Paybill, Airtime and Withdraw, then hands over to `*334#`, where you enter
+  your PIN on Safaricom's screen. Sharing airtime you already have dials `*140*amount*number#` directly.
+- **Reports:** today, 7 days, this month or any range, saved or shared as PDF.
+- **Fraud checks:** sender, a private log of messages seen arriving, inbox forensics, the running balance, and
+  reversals.
+
+## Limits
+
+The app cannot move money itself (Safaricom has no public API for your own wallet), and it cannot confirm a
+payment with Safaricom. It shows that a message arrived and is consistent with the others.
+
+## Install
+
+Download the APK from the **latest** release and open it. Android 10 or newer. Install it over an existing copy to
+keep its history. Later updates come through the icon at the top right.
+
+## Development
+
+GitHub Actions tests and builds every branch and attaches the APK to the run. Only `main` publishes the release
+that installed apps update from, so pushing to `main` ships. Signing uses the `KEYSTORE_B64` and
+`KEYSTORE_PASSWORD` secrets.

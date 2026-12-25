@@ -1,7 +1,7 @@
 name: Build APK
 on:
   push:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:
 permissions:
   contents: write
@@ -21,15 +21,49 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
-      - run: gradle assembleDebug
+      - name: Test and build
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-      - name: Publish release "latest"
+        run: |
+          set -o pipefail
+          gradle testReleaseUnitTest assembleRelease 2>&1 | tee build.log
+      - name: Show errors
+        if: failure()
+        run: |
+          msg=$(grep -E "^e: |error:|FAILED|What went wrong|Exception|^\* |^> |Missing class" build.log | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=Build log::$msg"
+      - name: Package
+        run: |
+          APK="mpesa-report-${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          printf '{"build":%s,"file":"%s","size":%s,"sha256":"%s"}\n' "${{ github.run_number }}" "$APK" \
+            "$(stat -c%s "$APK")" "$(sha256sum "$APK" | cut -d' ' -f1)" > version.json
+          echo "### $APK is $(du -h "$APK" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=APK::$(cat version.json)"
+      # An update signed with a different key can't install over the app people already have.
+      - name: Check the signing key against the published release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk "mpesa-report-${{ github.run_number }}.apk"
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          cert() { "$TOOLS/apksigner" verify --print-certs "$1" | grep -m1 'SHA-256' | awk '{print $NF}'; }
+          NEW=$(cert "mpesa-report-${{ github.run_number }}.apk")
+          gh release download latest --pattern '*.apk' --dir released
+          OLD=$(cert released/*.apk)
+          DEBUGGABLE=$("$TOOLS/aapt2" dump badging "mpesa-report-${{ github.run_number }}.apk" | grep -c application-debuggable || true)
+          echo "::notice title=Signing::new=$NEW released=$OLD debuggable=$DEBUGGABLE"
+          [ "$NEW" = "$OLD" ] || { echo "::error::Signed with a different key than the published release"; exit 1; }
+          [ "$DEBUGGABLE" = 0 ] || { echo "::error::Build is debuggable"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mpesa-report-${{ github.run_number }}
+          path: mpesa-report-${{ github.run_number }}.apk
+      - name: Publish release "latest"
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest "mpesa-report-${{ github.run_number }}.apk" \
+          gh release create latest "mpesa-report-${{ github.run_number }}.apk" version.json \
             --title "Latest build (#${{ github.run_number }})" \
             --notes "Commit ${{ github.sha }}" --target "${{ github.sha }}"

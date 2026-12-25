@@ -12,7 +12,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "1.0"
+        versionName = "2.0"
     }
 
     signingConfigs {
@@ -28,11 +28,13 @@ android {
     }
 
     buildTypes {
-        debug {
-            if (System.getenv("KEYSTORE_FILE") != null) signingConfig = signingConfigs.getByName("ci")
-        }
         release {
-            isMinifyEnabled = false
+            // Not debuggable, so the SMS cache and witness log can't be read or edited over USB.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // Same key as earlier builds, so this installs over them and keeps their data.
+            signingConfig = signingConfigs.getByName(if (System.getenv("KEYSTORE_FILE") != null) "ci" else "debug")
         }
     }
     compileOptions {
@@ -50,4 +52,6 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.06.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+    testImplementation("junit:junit:4.13.2")
 }

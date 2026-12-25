@@ -1,16 +1,19 @@
 package com.gfrox.mpesa
 
-import java.text.SimpleDateFormat
+import java.security.MessageDigest
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.Locale
 
 enum class Kind { SENT, RECEIVED }
 
 enum class TxType(val label: String) {
     SEND_MONEY("Send money"), PAYBILL("Paybill"), TILL("Till"), POCHI("Pochi"),
-    WITHDRAW("Withdrawal"), AIRTIME("Airtime"), RECEIVED("Received"), OTHER("Other")
+    WITHDRAW("Withdrawal"), AIRTIME("Airtime"), RECEIVED("Received"), DEPOSIT("Deposit"),
+    SAVINGS("Savings transfer"), FULIZA("Fuliza repayment"), REVERSAL("Reversal"), OTHER("Other")
 }
 
-/** VERIFIED = genuine sender + times agree; CHECK = genuine sender but something is off; FLAGGED = likely fake/duplicate. */
+/** VERIFIED = genuine sender and nothing contradicts it; CHECK = something is off; FLAGGED = likely fake or duplicate. */
 enum class Trust { VERIFIED, CHECK, FLAGGED }
 
 data class Tx(
@@ -35,113 +38,162 @@ data class Tx(
     val creator: String = "",        // app that wrote the row into the inbox
     val witnessed: Boolean = false,  // seen arriving live by our receiver
     val reasons: List<String> = emptyList(),
-    val fee: Double = 0.0            // "Transaction cost" charged on this message
-)
+    val fee: Double = 0.0,           // "Transaction cost" charged on this message
+    val business: Boolean = false,   // the balance is the business (Pochi) wallet, not M-PESA
+    val reverses: String = "",       // for a reversal: the code it undoes
+    val reversed: Boolean = false
+) {
+    val hash: String by lazy { Hash.of(body) }
+
+    /** Whether this belongs in money-in / money-out totals. */
+    val counts: Boolean get() = trust != Trust.FLAGGED && !reversed && type != TxType.SAVINGS
+}
+
+object Hash {
+    private val spaces = Regex("\\s+")
+    private const val HEX = "0123456789abcdef"
+
+    /** First 24 hex characters of SHA-256, the same value earlier builds stored in the witness log. */
+    fun of(body: String): String {
+        val norm = body.replace('\u00a0', ' ').replace('\u202f', ' ').trim().replace(spaces, " ")
+        val d = MessageDigest.getInstance("SHA-256").digest(norm.toByteArray())
+        val out = CharArray(24)
+        for (i in 0 until 12) {
+            val b = d[i].toInt() and 0xff
+            out[2 * i] = HEX[b ushr 4]
+            out[2 * i + 1] = HEX[b and 15]
+        }
+        return String(out)
+    }
+}
 
 object MpesaParser {
     private val I = RegexOption.IGNORE_CASE
     private const val NUM = "([+\\d][\\d\\s*]{6,}[\\d*])"
+    private const val KSH = "Ksh\\s?([\\d,]+(?:\\.\\d+)?)"
 
+    // Compiled once: building these per message is what made loading slow.
     private val codeRe = Regex("^([A-Z0-9]{10})\\b")
-    private val amountRe = Regex("Ksh\\s?([\\d,]+(?:\\.\\d+)?)", I)
-    private val dateRe = Regex("(\\d{1,2})/(\\d{1,2})/(\\d{2,4})\\s+at\\s+(\\d{1,2}:\\d{2}\\s?[AP]M)", I)
-
+    private val amountRe = Regex(KSH, I)
+    private val dateRe = Regex("(\\d{1,2})/(\\d{1,2})/(\\d{2,4})\\s+at\\s+(\\d{1,2}):(\\d{2})\\s?([AP])M", I)
+    private val spaces = Regex("\\s+")
+    private val leadingDigits = Regex("^\\d+")
     private val paybillRe = Regex("sent to (.+?) for account (.+?)\\s+on\\s+\\d{1,2}/", I)
     private val sentPersonRe = Regex("sent to (.+?)\\s+$NUM\\s+on\\s+\\d{1,2}/", I)
+    private val sentNameRe = Regex("sent to (.+?)\\.?\\s+on\\s+\\d{1,2}/", I)
     private val paidRe = Regex("paid to (.+?)\\.?\\s+on\\s+\\d{1,2}/", I)
     private val withdrawRe = Regex("withdraw\\s+Ksh\\s?[\\d,.]+\\s+from\\s+(.+?)(?:\\s+New\\s+M-?PESA|\\s+Transaction|\\s*$)", I)
+    private val depositRe = Regex("cash to\\s+(.+?)(?:\\s+New\\s+M-?PESA|\\s*$)", I)
     private val airtimeRe = Regex("airtime for $NUM", I)
     private val receivedRe = Regex("received\\s+Ksh\\s?[\\d,.]+\\s+from\\s+(.+?)\\s+$NUM\\s+on\\s+\\d", I)
     private val receivedNoNumRe = Regex("received\\s+Ksh\\s?[\\d,.]+\\s+from\\s+(.+?)\\s+on\\s+\\d{1,2}/", I)
-
-    private val balanceRe = Regex("balance is Ksh\\s?([\\d,]+(?:\\.\\d+)?)", I)
-
+    private val savingsRe = Regex("transferred (to|from) (?:your )?(M-?Shwari|KCB M-?PESA|Lock Savings)", I)
+    private val fulizaRe = Regex("from your M-?PESA has been used to (?:fully|partially) pay", I)
+    private val reversalOfRe = Regex("(?i:reversal of (?:transaction )?)([A-Z0-9]{10})\\b")
+    private val reversedRe = Regex("(?i:transaction )([A-Z0-9]{10})(?i: (?:has been )?(?:successfully )?reversed)")
+    private val mainBalanceRe = Regex("(?:(?<!KCB )M-?PESA(?: account)?|business) balance is $KSH", I)
+    private val anyBalanceRe = Regex("balance is $KSH", I)
     private val feeRe = Regex("Transaction cost,?\\s*Ksh\\s?([\\d,]+(?:\\.\\d+)?)", I)
-    private val genericRe = Regex("(?:to|from)\\s+(.+?)\\s+on\\s+\\d{1,2}/", I)
 
-    private val receivedKeys = listOf("you have received", "received ksh")
-    private val sentKeys = listOf("sent to", "paid to", "bought", "withdraw", "give ksh")
-
-    private fun clean(s: String) = s.replace(Regex("\\s+"), "")
+    private fun num(s: String?) = s?.replace(",", "")?.toDoubleOrNull()
 
     fun parse(rawBody: String, receivedAt: Long, sender: String): Tx? {
         val text = rawBody.replace('\u00a0', ' ').replace('\u202f', ' ').trim()
         val code = codeRe.find(text)?.groupValues?.get(1) ?: return null
         val lower = text.lowercase(Locale.ENGLISH)
-        if ("confirmed" !in lower || "reversal" in lower) return null
+        if ("confirmed" !in lower) return null
 
-        val kind = when {
-            receivedKeys.any { it in lower } -> Kind.RECEIVED
-            sentKeys.any { it in lower } -> Kind.SENT
-            else -> return null
-        }
-
-        val amount = amountRe.find(text)?.groupValues?.get(1)
-            ?.replace(",", "")?.toDoubleOrNull() ?: return null
-
-        val txTime = dateRe.find(text)?.let { m ->
-            val d = m.groupValues[1]; val mo = m.groupValues[2]
-            val year = m.groupValues[3].toInt().let { if (it < 100) 2000 + it else it }
-            val t = m.groupValues[4].uppercase(Locale.ENGLISH).replace(Regex("\\s?([AP]M)"), " \$1")
-            val fmt = SimpleDateFormat("d/M/yyyy h:mm a", Locale.ENGLISH)
-            runCatching { fmt.parse("$d/$mo/$year $t")?.time }.getOrNull()
-        } ?: receivedAt
-
+        // Cheap substring checks first, so most messages never run most patterns.
+        val reverses = if ("revers" in lower) (reversalOfRe.find(text) ?: reversedRe.find(text))?.groupValues?.get(1) ?: "" else ""
+        val savings = if ("transferred" in lower) savingsRe.find(text) else null
+        val business = "business balance" in lower
+        val kind: Kind
         var type = TxType.OTHER
         var name = ""
         var number = ""
         var account = ""
 
-        if (kind == Kind.RECEIVED) {
-            val withNum = receivedRe.find(text)
-            if (withNum != null) {
-                name = withNum.groupValues[1]
-                number = clean(withNum.groupValues[2])
-            } else {
-                receivedNoNumRe.find(text)?.let { name = it.groupValues[1] }
+        when {
+            reverses.isNotEmpty() -> {
+                kind = if ("debited" in lower || "deducted" in lower) Kind.SENT else Kind.RECEIVED
+                type = TxType.REVERSAL
+                name = "Reversal of $reverses"
             }
-            type = if ("business balance" in lower || "pochi" in lower) TxType.POCHI else TxType.RECEIVED
-        } else {
-            val pb = paybillRe.find(text)
-            val wd = withdrawRe.find(text)
-            val ph = sentPersonRe.find(text)
-            val till = paidRe.find(text)
-            when {
-                pb != null -> {
+            // Cash handed to an agent: money coming IN to the wallet.
+            "give ksh" in lower && "cash to" in lower -> {
+                kind = Kind.RECEIVED
+                type = TxType.DEPOSIT
+                name = depositRe.find(text)?.groupValues?.get(1) ?: ""
+            }
+            savings != null -> {
+                kind = if (savings.groupValues[1].equals("to", true)) Kind.SENT else Kind.RECEIVED
+                type = TxType.SAVINGS
+                name = savings.groupValues[2]
+            }
+            "fuliza" in lower && fulizaRe.containsMatchIn(text) -> {
+                kind = Kind.SENT
+                type = TxType.FULIZA
+                name = "Fuliza"
+            }
+            "you have received" in lower || "received ksh" in lower -> {
+                kind = Kind.RECEIVED
+                type = if (business || "pochi" in lower) TxType.POCHI else TxType.RECEIVED
+                val m = receivedRe.find(text)
+                if (m != null) {
+                    name = m.groupValues[1]
+                    number = m.groupValues[2].replace(spaces, "")
+                } else name = receivedNoNumRe.find(text)?.groupValues?.get(1) ?: ""
+            }
+            "sent to" in lower || "paid to" in lower || "bought" in lower || "withdraw" in lower -> {
+                kind = Kind.SENT
+                val pb = if ("for account" in lower) paybillRe.find(text) else null
+                val wd = if ("withdraw" in lower) withdrawRe.find(text) else null
+                val ph = if ("sent to" in lower) sentPersonRe.find(text) else null
+                val till = if ("paid to" in lower) paidRe.find(text) else null
+                if (pb != null) {
                     type = TxType.PAYBILL
                     name = pb.groupValues[1]
                     account = pb.groupValues[2]
-                }
-                "airtime" in lower -> {
+                } else if ("of airtime" in lower) {
                     type = TxType.AIRTIME
                     name = "Airtime"
-                    number = airtimeRe.find(text)?.groupValues?.get(1)?.let { clean(it) } ?: ""
-                }
-                wd != null -> {
+                    number = airtimeRe.find(text)?.groupValues?.get(1)?.replace(spaces, "") ?: ""
+                } else if (wd != null) {
                     type = TxType.WITHDRAW
                     name = wd.groupValues[1]
-                    number = Regex("^\\d+").find(name)?.value ?: ""
-                }
-                ph != null -> {
+                    number = leadingDigits.find(name)?.value ?: ""
+                } else if (ph != null) {
                     type = if ("pochi" in lower) TxType.POCHI else TxType.SEND_MONEY
                     name = ph.groupValues[1]
-                    number = clean(ph.groupValues[2])
-                }
-                till != null -> {
+                    number = ph.groupValues[2].replace(spaces, "")
+                } else if (till != null) {
                     type = TxType.TILL
                     name = till.groupValues[1]
+                } else {
+                    sentNameRe.find(text)?.let { type = TxType.SEND_MONEY; name = it.groupValues[1] }
                 }
             }
+            else -> return null
         }
 
-        if (type == TxType.OTHER && name.isBlank()) {
-            genericRe.find(text)?.let { name = it.groupValues[1] }
-        }
-        val fee = feeRe.find(text)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
-        val balance = balanceRe.find(text)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
+        val amount = num(amountRe.find(text)?.groupValues?.get(1)) ?: return null
+        val balanceMatch = mainBalanceRe.find(text) ?: if (savings == null) anyBalanceRe.find(text) else null
         return Tx(
-            code, kind, type, amount, txTime, receivedAt, name.trim().trimEnd('.'), number, account.trim(), sender,
-            body = text, balance = balance, fee = fee
+            code, kind, type, amount, dateRe.find(text)?.let(::time) ?: receivedAt, receivedAt,
+            name.trim().trimEnd('.'), number, account.trim(), sender,
+            body = text, balance = num(balanceMatch?.groupValues?.get(1)),
+            fee = num(feeRe.find(text)?.groupValues?.get(1)) ?: 0.0,
+            business = business, reverses = reverses
         )
+    }
+
+    private fun time(m: MatchResult): Long? {
+        val (d, mo, y, h, min, ap) = m.destructured
+        val year = y.toInt().let { if (it < 100) 2000 + it else it }
+        val hour = h.toInt() % 12 + if (ap.equals("p", ignoreCase = true)) 12 else 0
+        return runCatching {
+            LocalDateTime.of(year, mo.toInt(), d.toInt(), hour, min.toInt())
+                .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }.getOrNull()
     }
 }
