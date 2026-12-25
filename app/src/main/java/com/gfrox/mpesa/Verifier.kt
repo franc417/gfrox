@@ -1,14 +1,14 @@
 package com.gfrox.mpesa
 
-import android.content.Context
 import kotlin.math.abs
 
 /**
  * Scores every message. Strongest evidence first:
- *  1. Witnessed live (system broadcast, which a fake-SMS app cannot trigger)
- *  2. Hard failures: wrong sender, known forger app wrote it, code reused with different text, future date
- *  3. Soft signs, judged against this phone's own normal: missing network timestamp / SMS-centre / protocol,
- *     unusual writer app, stored out of order, time mismatches. Two soft signs = flagged, one = check.
+ *  1. Hard failures: wrong sender, known forger app, code reused with different text, future date,
+ *     or a balance that the messages either side of it add up without.
+ *  2. Money warning: the newest message's balance does not follow from the one before it.
+ *  3. Witnessed live (system broadcast, which a fake-SMS app cannot trigger).
+ *  4. Soft signs, judged against this phone's own normal. Two = flagged, one = check.
  */
 object Verifier {
     private val KNOWN_FORGERS = listOf(
@@ -19,12 +19,13 @@ object Verifier {
     fun norm(s: String) = s.uppercase().filter { it.isLetterOrDigit() }
     fun isGenuine(sender: String) = norm(sender) == "MPESA"
 
-    fun verify(ctx: Context, list: List<Tx>): List<Tx> {
-        val now = System.currentTimeMillis()
-        val ledger = Ledger.entries(ctx)
-        val witnessedKeys = ledger.map { it.code + ":" + Ledger.hash(it.body) }.toSet()
-        val witnessedCodes = ledger.map { it.code }.toSet()
-        val baseId = Ledger.baseId(ctx)
+    /** Drops exact copies; bodies are only hashed where code and sender collide. */
+    fun dedupe(list: List<Tx>): List<Tx> = list.groupBy { it.code to norm(it.sender) }.values
+        .flatMap { g -> if (g.size == 1) g else g.distinctBy { it.hash } }
+
+    /** [liveKeys] are "code:hash" of messages this app saw arrive; rows above [baseId] were added after install. */
+    fun verify(list: List<Tx>, liveKeys: Set<String>, baseId: Long, now: Long = System.currentTimeMillis()): List<Tx> {
+        val liveCodes = liveKeys.mapTo(HashSet()) { it.substringBefore(':') }
 
         // The phone's own "normal", measured on messages that look genuine.
         val sample = list.filter { it.rowId >= 0 && isGenuine(it.sender) }
@@ -38,28 +39,29 @@ object Verifier {
         val topCreator = creatorCounts.maxByOrNull { it.value }?.key
         val outOfOrder = findOutOfOrder(sample, now)
         val expectOrder = enough && outOfOrder.size <= 0.15 * n
-        val trailBreaks = balanceTrailBreaks(list)
-        val versions = list.groupBy { it.code }.mapValues { e -> e.value.map { Ledger.hash(it.body) }.toSet().size }
+        val (skipped, unexplained) = balanceTrail(list)
+        val edited = list.groupBy { it.code }
+            .filterValues { v -> v.size > 1 && v.mapTo(HashSet()) { it.hash }.size > 1 }.keys
 
-        return list.map { t ->
+        val scored = list.map { t ->
             val hard = mutableListOf<String>()
             val soft = mutableListOf<String>()
             val good = mutableListOf<String>()
-            val witnessed = (t.code + ":" + Ledger.hash(t.body)) in witnessedKeys
+            val witnessed = t.code in liveCodes && (t.code + ":" + t.hash) in liveKeys
             val fromInbox = t.rowId >= 0
 
             if (!isGenuine(t.sender)) hard += "Sender is '${t.sender}', not MPESA"
             val cl = t.creator.lowercase()
             if (cl.isNotEmpty() && KNOWN_FORGERS.any { it in cl }) hard += "Written into the inbox by '${t.creator}', a fake-SMS app"
-            if (!witnessed && t.code in witnessedCodes) hard += "Code ${t.code} was received live with different text"
+            if (!witnessed && t.code in liveCodes) hard += "Code ${t.code} was received live with different text"
             if (t.receivedTime > now + 5 * MIN) hard += "Dated in the future"
-            if (t.code in trailBreaks) hard += "Balance trail skips this message: the messages before and after it add up without it"
+            if (t.code in skipped) hard += "The balances before and after this message add up without it"
 
             if (fromInbox) {
-                if (expectSent && t.dateSent <= 0) soft += "No network timestamp (date_sent); real messages on this phone have one"
+                if (expectSent && t.dateSent <= 0) soft += "No network timestamp; real messages on this phone have one"
                 if (t.dateSent > 0) {
                     val d = abs(t.dateSent - t.txTime)
-                    if (d > 10 * MIN) soft += "Network timestamp is ${d / MIN} min away from the time written in the message"
+                    if (d > 10 * MIN) soft += "Network timestamp is ${d / MIN} min away from the time in the message"
                 }
                 if (expectSc && t.serviceCenter.isBlank()) soft += "No SMS-centre address"
                 if (expectProto && t.protocol < 0) soft += "No protocol id"
@@ -70,45 +72,71 @@ object Verifier {
                 val gap = t.receivedTime - t.txTime
                 if (gap < -2 * MIN || gap > 5 * MIN) soft += "Phone time and message time are ${abs(gap) / MIN} min apart"
             }
-            if ((versions[t.code] ?: 1) > 1 && !witnessed) soft += "Code ${t.code} appears in more than one version"
+            if (t.code in edited && !witnessed) soft += "Code ${t.code} appears in more than one version"
 
-            if (witnessed) good += "Seen arriving live on this phone"
+            if (witnessed) good += "Received live by this phone"
             else if (fromInbox && baseId >= 0 && t.rowId > baseId) {
-                soft += "Added to the inbox but never seen arriving live (our monitor may have been asleep)"
+                soft += "Added to the inbox but never seen arriving (the monitor may have been asleep)"
             }
-            if (hard.isEmpty() && soft.isEmpty() && !witnessed) good += "No anomalies in its inbox record"
+            val money = if (t.code == unexplained && isGenuine(t.sender))
+                "Balance doesn't follow from the message before it. Check your M-PESA balance before relying on this."
+            else null
+            if (hard.isEmpty() && soft.isEmpty() && money == null && !witnessed) good += "Nothing unusual in its inbox record"
 
             val trust = when {
                 hard.isNotEmpty() -> Trust.FLAGGED
-                witnessed -> Trust.VERIFIED
-                soft.size >= 2 -> Trust.FLAGGED
-                soft.size == 1 -> Trust.CHECK
-                else -> Trust.VERIFIED
+                !witnessed && soft.size + (if (money != null) 1 else 0) >= 2 -> Trust.FLAGGED
+                money != null -> Trust.CHECK
+                witnessed || soft.isEmpty() -> Trust.VERIFIED
+                else -> Trust.CHECK
             }
+            val warnings = listOfNotNull(money) + soft
             t.copy(
                 trust = trust,
                 witnessed = witnessed,
-                note = (hard + soft).joinToString("; "),
-                reasons = hard.map { "✗ $it" } + soft.map { "⚠ $it" } + good.map { "✓ $it" }
+                note = (hard + warnings).joinToString("; "),
+                reasons = hard.map { "✗ $it" } + warnings.map { "⚠ $it" } + good.map { "✓ $it" }
             )
+        }
+        return applyReversals(scored)
+    }
+
+    /** A reversed payment and the reversal that undid it both drop out of the totals. */
+    private fun applyReversals(list: List<Tx>): List<Tx> {
+        val undone = list.filter { it.type == TxType.REVERSAL && it.trust != Trust.FLAGGED }.mapTo(HashSet()) { it.reverses }
+        if (undone.isEmpty()) return list
+        val present = list.filter { it.type != TxType.REVERSAL && it.trust != Trust.FLAGGED }.mapTo(HashSet()) { it.code }
+        return list.map { t ->
+            when {
+                t.type == TxType.REVERSAL && t.reverses in present -> t.copy(reversed = true)
+                t.type != TxType.REVERSAL && t.code in undone ->
+                    t.copy(reversed = true, reasons = listOf("⚠ This transaction was reversed later") + t.reasons)
+                else -> t
+            }
         }
     }
 
-    /**
-     * Every genuine message states the new balance. If the message before and the message after
-     * add up perfectly WITHOUT this one, but neither links to it, this one was never part of the account.
-     */
-    private fun balanceTrailBreaks(list: List<Tx>): Set<String> {
-        val chain = list.filter { isGenuine(it.sender) && it.balance != null && it.type != TxType.POCHI }
-            .sortedWith(compareBy({ it.txTime }, { it.receivedTime }))
-        fun delta(t: Tx) = if (t.kind == Kind.RECEIVED) t.amount else -(t.amount + t.fee)
-        fun fits(a: Tx, b: Tx) = abs((a.balance!! + delta(b)) - b.balance!!) < 0.015
-        val out = HashSet<String>()
+    /** Codes the balance trail skips over, and the newest code if its balance does not follow. */
+    private fun balanceTrail(list: List<Tx>): Pair<Set<String>, String?> {
+        val chain = list.filter { it.balance != null && !it.business && isGenuine(it.sender) }
+            .sortedWith(compareBy<Tx>({ it.txTime }, { it.receivedTime }, { it.rowId }))
+            .distinctBy { it.code }
+        fun fits(a: Tx, b: Tx): Boolean {
+            val before = a.balance ?: return true
+            val after = b.balance ?: return true
+            val cost = b.amount + b.fee
+            val delta = if (b.kind == Kind.RECEIVED) b.amount else -cost
+            // Fuliza covers a shortfall and leaves the balance at zero.
+            return abs(before + delta - after) < 0.015 || (b.kind == Kind.SENT && after == 0.0 && before < cost)
+        }
+        val skipped = HashSet<String>()
         for (i in 1 until chain.size - 1) {
             val p = chain[i - 1]; val c = chain[i]; val nx = chain[i + 1]
-            if (!fits(p, c) && !fits(c, nx) && fits(p, nx)) out += c.code
+            if (!fits(p, c) && !fits(c, nx) && fits(p, nx)) skipped += c.code
         }
-        return out
+        val newest = chain.lastOrNull()
+        val before = chain.dropLast(1).lastOrNull { it.code !in skipped }
+        return skipped to newest?.takeIf { before != null && !fits(before, it) }?.code
     }
 
     /** Rows whose date is older than rows saved before them: the footprint of a back-dated insert. */
