@@ -108,7 +108,10 @@ object Repo {
                 txs.add(it.copy(dateSent = w.smsc, serviceCenter = w.serviceCenter, protocol = w.protocol))
             }
         }
-        val verified = Verifier.verify(Verifier.dedupe(txs), witnesses.mapTo(HashSet()) { it.key }, Store.baseId(ctx))
+        val verified = Verifier.verify(
+            Verifier.dedupe(txs), witnesses.mapTo(HashSet()) { it.key }, Store.baseId(ctx),
+            defaultSmsApp = Telephony.Sms.getDefaultSmsPackage(ctx).orEmpty()
+        )
         flow.value = Snapshot(verified.sortedByDescending { it.txTime }, loading)
         Log.i("gfrox", "${verified.size} messages ready ${SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()} ms after start")
     }

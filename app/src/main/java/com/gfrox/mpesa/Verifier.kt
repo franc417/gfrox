@@ -16,6 +16,12 @@ object Verifier {
     )
     private const val MIN = 60_000L
 
+    /** Ordinary SMS apps. A phone that switched between them is not suspicious. */
+    private val SMS_APPS = setOf(
+        "com.google.android.apps.messaging", "com.samsung.android.messaging",
+        "com.android.messaging", "com.android.mms", "com.android.mms.service"
+    )
+
     fun norm(s: String) = s.uppercase().filter { it.isLetterOrDigit() }
     fun isGenuine(sender: String) = norm(sender) == "MPESA"
 
@@ -24,7 +30,9 @@ object Verifier {
         .flatMap { g -> if (g.size == 1) g else g.distinctBy { it.hash } }
 
     /** [liveKeys] are "code:hash" of messages this app saw arrive; rows above [baseId] were added after install. */
-    fun verify(list: List<Tx>, liveKeys: Set<String>, baseId: Long, now: Long = System.currentTimeMillis()): List<Tx> {
+    fun verify(
+        list: List<Tx>, liveKeys: Set<String>, baseId: Long, now: Long = System.currentTimeMillis(), defaultSmsApp: String = ""
+    ): List<Tx> {
         val liveCodes = liveKeys.mapTo(HashSet()) { it.substringBefore(':') }
 
         // The phone's own "normal", measured on messages that look genuine.
@@ -65,7 +73,9 @@ object Verifier {
                 }
                 if (expectSc && t.serviceCenter.isBlank()) soft += "No SMS-centre address"
                 if (expectProto && t.protocol < 0) soft += "No protocol id"
-                if (enough && t.creator != topCreator && (creatorCounts[t.creator] ?: 0) < 0.15 * n) {
+                if (enough && t.creator != topCreator && (creatorCounts[t.creator] ?: 0) < 0.15 * n &&
+                    t.creator !in SMS_APPS && t.creator != defaultSmsApp
+                ) {
                     soft += "Unusual writer app '${t.creator.ifBlank { "unknown" }}'"
                 }
                 if (expectOrder && t.rowId in outOfOrder) soft += "Stored out of order: older date than messages saved before it"

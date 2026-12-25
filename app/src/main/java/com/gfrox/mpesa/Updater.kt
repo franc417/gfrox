@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +36,7 @@ sealed class UpdateState {
     object UpToDate : UpdateState()
     data class Available(val release: Release) : UpdateState()
     data class Downloading(val release: Release, val done: Long, val note: String) : UpdateState()
+    data class Ready(val release: Release) : UpdateState()     // downloaded, waiting to install
     data class Installing(val release: Release) : UpdateState()
     data class Failed(val message: String, val release: Release?) : UpdateState()
 }
@@ -55,26 +57,55 @@ object Updater {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("update", Context.MODE_PRIVATE)
 
-    fun check(ctx: Context) {
-        val now = flow.value
-        if (now is UpdateState.Checking || now is UpdateState.Downloading || now is UpdateState.Installing) return
+    fun isAuto(ctx: Context): Boolean = prefs(ctx).getBoolean("auto", true)
+    fun setAuto(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("auto", on).apply()
+
+    /** Installing kills the app, so never do it while it's on screen or a payment is under way. */
+    private fun inUse() = Repo.visible || Ussd.busy()
+
+    /**
+     * Looks for a newer build. With automatic updates on, downloads it and, on Android 12 or newer, installs it
+     * without asking once nobody is using the app. [done] runs when this check is over.
+     */
+    fun check(ctx: Context, done: () -> Unit = {}) {
+        if (job?.isActive == true || flow.value is UpdateState.Installing) return done()
         val app = ctx.applicationContext
-        flow.value = UpdateState.Checking
-        scope.launch {
-            flow.value = runCatching<UpdateState> {
-                // A plain release file rather than GitHub's API, which rate-limits shared mobile IP addresses.
-                val conn = URL(BASE + "version.json").openConnection() as HttpURLConnection
-                conn.connectTimeout = 10_000
-                conn.readTimeout = 10_000
-                conn.useCaches = false
-                if (conn.responseCode == 404) UpdateState.UpToDate
+        if (flow.value !is UpdateState.Ready) flow.value = UpdateState.Checking
+        job = scope.launch {
+            var found: Release? = null
+            try {
+                val r = latest()
+                if (r == null || r.build <= currentBuild(app)) flow.value = UpdateState.UpToDate
                 else {
-                    val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                    val r = Release(j.getLong("build"), j.getString("file"), j.getLong("size"), j.getString("sha256"))
-                    if (r.build > currentBuild(app)) UpdateState.Available(r) else UpdateState.UpToDate
+                    found = r
+                    flow.value = UpdateState.Available(r)
+                    val stopped = prefs(app).getLong("stopped", -1L) == r.build
+                    if (isAuto(app) && !stopped && app.packageManager.canRequestPackageInstalls()) {
+                        val file = download(app, r)
+                        if (Build.VERSION.SDK_INT >= 31 && !inUse()) install(app, file, r)
+                        else flow.value = UpdateState.Ready(r)
+                    }
                 }
-            }.getOrElse { UpdateState.Failed("Couldn't reach GitHub. Check your connection and try again.", null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = if (found == null) "Couldn't reach GitHub. Check your connection and try again." else e.message
+                flow.value = UpdateState.Failed(message ?: "Update failed", found)
+            } finally {
+                done()
+            }
         }
+    }
+
+    /** A plain release file rather than GitHub's API, which rate-limits shared mobile IP addresses. */
+    private fun latest(): Release? {
+        val conn = URL(BASE + "version.json").openConnection() as HttpURLConnection
+        conn.connectTimeout = 10_000
+        conn.readTimeout = 10_000
+        conn.useCaches = false
+        if (conn.responseCode == 404) return null
+        val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        return Release(j.getLong("build"), j.getString("file"), j.getLong("size"), j.getString("sha256"))
     }
 
     fun start(ctx: Context, r: Release) {
@@ -101,7 +132,8 @@ object Updater {
         job?.cancel()
         val id = prefs(ctx).getLong("id", -1L)
         if (id != -1L) ctx.getSystemService(DownloadManager::class.java).remove(id)
-        prefs(ctx).edit().clear().apply()
+        // Stopping a download also tells the automatic updater to leave that build alone.
+        prefs(ctx).edit().remove("id").remove("file").putLong("stopped", r?.build ?: -1L).apply()
         flow.value = if (r != null) UpdateState.Available(r) else UpdateState.Idle
     }
 
@@ -209,7 +241,14 @@ class InstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-                if (confirm != null) context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (confirm == null) return
+                confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // Android won't let a closed app open the installer, so offer it in a notification.
+                if (Repo.visible) context.startActivity(confirm)
+                else Notifier.note(
+                    context, "Update ready", "Tap to install the new version of M-PESA Report.",
+                    PendingIntent.getActivity(context, 1, confirm, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                )
             }
             PackageInstaller.STATUS_SUCCESS -> Updater.finished()
             else -> Updater.failed(

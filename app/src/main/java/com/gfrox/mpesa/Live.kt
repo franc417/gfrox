@@ -27,6 +27,22 @@ object Notifier {
         )
     }
 
+    fun note(ctx: Context, title: String, text: String, open: PendingIntent? = null) {
+        ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel("updates", "App updates", NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val tap = open ?: PendingIntent.getActivity(
+            ctx, 2, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE
+        )
+        NotificationManagerCompat.from(ctx).notify(
+            7, NotificationCompat.Builder(ctx, "updates").setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title).setContentText(text).setContentIntent(tap).setAutoCancel(true).build()
+        )
+    }
+
     fun show(ctx: Context, tx: Tx) {
         ensureChannel(ctx)
         if (Build.VERSION.SDK_INT >= 33 &&

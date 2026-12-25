@@ -118,6 +118,13 @@ class LogicTest {
         assertEquals("*140*50*0712345678#", Dial.sambaza(50, "0712345678"))
     }
 
+    @Test fun switchingSmsAppIsNotSuspicious() {
+        val old = history().map { it.copy(creator = "com.samsung.android.messaging") }
+        val next = sms("AAA0000013 Confirmed. Ksh21.00 sent to MARY W 0722000000 $day 11:00 AM. New M-PESA balance is Ksh900.00.")
+            .copy(creator = "com.google.android.apps.messaging")
+        assertEquals(Trust.VERIFIED, check(old + next).last().trust)
+    }
+
     @Test fun hashMatchesTheWitnessLogFromEarlierBuilds() {
         val norm = "AAA0000001 Confirmed. Ksh1.00"
         val old = java.security.MessageDigest.getInstance("SHA-256").digest(norm.toByteArray())

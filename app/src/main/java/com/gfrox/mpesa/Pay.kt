@@ -9,14 +9,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 
-enum class PayKind(val label: String, val menu: String) {
-    SEND("Send", "Send Money"),
-    TILL("Till", "Lipa na M-PESA, then Buy Goods"),
-    PAYBILL("Paybill", "Lipa na M-PESA, then Pay Bill"),
-    AIRTIME("Airtime", "Buy Airtime"),
-    WITHDRAW("Withdraw", "Withdraw Cash")
-}
-
 data class Payee(val name: String, val number: String, val account: String = "")
 
 /** Till and paybill numbers aren't in M-PESA's messages, so the app remembers the ones you pay from here. */

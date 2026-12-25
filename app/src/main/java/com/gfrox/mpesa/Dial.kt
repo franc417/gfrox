@@ -1,5 +1,13 @@
 package com.gfrox.mpesa
 
+enum class PayKind(val label: String, val menu: String) {
+    SEND("Send", "Send Money"),
+    TILL("Till", "Lipa na M-PESA, then Buy Goods"),
+    PAYBILL("Paybill", "Lipa na M-PESA, then Pay Bill"),
+    AIRTIME("Airtime", "Buy Airtime"),
+    WITHDRAW("Withdraw", "Withdraw Cash")
+}
+
 /** Number checks and dial strings. Money only moves inside Safaricom's own screens, where you enter your PIN. */
 object Dial {
     const val MENU = "*334#"
