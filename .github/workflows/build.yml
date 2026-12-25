@@ -40,6 +40,20 @@ jobs:
             "$(stat -c%s "$APK")" "$(sha256sum "$APK" | cut -d' ' -f1)" > version.json
           echo "### $APK is $(du -h "$APK" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=APK::$(cat version.json)"
+      # An update signed with a different key can't install over the app people already have.
+      - name: Check the signing key against the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          cert() { "$TOOLS/apksigner" verify --print-certs "$1" | grep -m1 'SHA-256' | awk '{print $NF}'; }
+          NEW=$(cert "mpesa-report-${{ github.run_number }}.apk")
+          gh release download latest --pattern '*.apk' --dir released
+          OLD=$(cert released/*.apk)
+          DEBUGGABLE=$("$TOOLS/aapt2" dump badging "mpesa-report-${{ github.run_number }}.apk" | grep -c application-debuggable || true)
+          echo "::notice title=Signing::new=$NEW released=$OLD debuggable=$DEBUGGABLE"
+          [ "$NEW" = "$OLD" ] || { echo "::error::Signed with a different key than the published release"; exit 1; }
+          [ "$DEBUGGABLE" = 0 ] || { echo "::error::Build is debuggable"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: mpesa-report-${{ github.run_number }}

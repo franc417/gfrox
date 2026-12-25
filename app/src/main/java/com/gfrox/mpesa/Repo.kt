@@ -3,7 +3,10 @@ package com.gfrox.mpesa
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Process
+import android.os.SystemClock
 import android.provider.Telephony
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -107,6 +110,7 @@ object Repo {
         }
         val verified = Verifier.verify(Verifier.dedupe(txs), witnesses.mapTo(HashSet()) { it.key }, Store.baseId(ctx))
         flow.value = Snapshot(verified.sortedByDescending { it.txTime }, loading)
+        Log.i("gfrox", "${verified.size} messages ready ${SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()} ms after start")
     }
 
     private fun toTx(r: Raw): Tx? =
