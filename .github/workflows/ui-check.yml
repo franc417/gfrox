@@ -14,7 +14,25 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.9 }
-      - run: gradle assembleRelease
+      - name: Restore signing key
+        run: |
+          echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > "$RUNNER_TEMP/gfrox.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/gfrox.jks" >> "$GITHUB_ENV"
+      - name: Build two test versions that update from a local server
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sed -i 's#https://github.com/franc417/gfrox/releases/download/latest/#http://10.0.2.2:8000/#' app/src/main/java/com/gfrox/mpesa/Updater.kt
+          sed -i 's#<application#<application android:usesCleartextTraffic="true"#' app/src/main/AndroidManifest.xml
+          mkdir -p serve
+          GITHUB_RUN_NUMBER=1000 gradle assembleRelease --no-daemon -q
+          cp app/build/outputs/apk/release/app-release.apk v1.apk
+          GITHUB_RUN_NUMBER=1001 gradle assembleRelease --no-daemon -q
+          cp app/build/outputs/apk/release/app-release.apk serve/mpesa-report-1001.apk
+          printf '{"build":1001,"file":"mpesa-report-1001.apk","size":%s,"sha256":"%s"}' \
+            "$(stat -c%s serve/mpesa-report-1001.apk)" "$(sha256sum serve/mpesa-report-1001.apk | cut -d' ' -f1)" > serve/version.json
+          gh release download latest --pattern '*.apk' -O old.apk
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
