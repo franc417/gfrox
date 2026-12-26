@@ -1,0 +1,1 @@
+after switching on: com.gfrox.mpesa/.MainActivity
