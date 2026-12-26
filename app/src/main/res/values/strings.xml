@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">M-PESA Report</string>
     <string name="ussd_service_label">M-PESA Report payments</string>
-    <string name="ussd_service_description">Fills in the M-PESA menu (*334# and *544#) for payments you start in M-PESA Report. It reads only the phone app's screens, and you type your PIN yourself.</string>
+    <string name="ussd_service_description">Fills in the M-PESA menu (*334# and *544#) for payments you start in M-PESA Report. It reads only the screens of the phone app, and you type your PIN yourself.</string>
 </resources>
