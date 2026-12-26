@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Notifier.ensureChannel(this)
+        UpdateJob.schedule(this)
         setContent { App(this) }
     }
 
@@ -58,6 +59,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         Repo.visible = false
+        if (Updater.state.value is UpdateState.Ready) UpdateJob.soon(this)
         super.onStop()
     }
 }
@@ -109,9 +111,12 @@ private fun Shell(theme: Int, onTheme: () -> Unit) {
         askPermissions()
         Updater.check(ctx)
     }
-    // Offer a new build once per launch.
+    // Only interrupt, once per launch, when an update needs a tap.
     LaunchedEffect(update) {
-        if (!offered && update is UpdateState.Available) {
+        val u = update
+        val needsTap = (u is UpdateState.Available && (!Updater.isAuto(ctx) || !ctx.packageManager.canRequestPackageInstalls())) ||
+            (u is UpdateState.Ready && Build.VERSION.SDK_INT < 31)
+        if (!offered && needsTap) {
             offered = true
             showUpdate = true
         }
@@ -131,7 +136,7 @@ private fun Shell(theme: Int, onTheme: () -> Unit) {
                         )
                     }
                     IconButton(onClick = { Updater.check(ctx); showUpdate = true }) {
-                        BadgedBox(badge = { if (update is UpdateState.Available) Badge() }) {
+                        BadgedBox(badge = { if (update is UpdateState.Available || update is UpdateState.Ready) Badge() }) {
                             Icon(Icons.Outlined.SystemUpdate, contentDescription = "Check for updates")
                         }
                     }

@@ -1,5 +1,11 @@
 package com.gfrox.mpesa
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -44,6 +50,22 @@ fun PayScreen(snap: Snapshot) {
     var amount by rememberSaveable { mutableStateOf("") }
     val resumes = rememberResumes()
     val suggestions = remember(kind, snap, resumes) { Payees.suggestions(ctx, kind, snap.txs) }
+
+    var askService by remember { mutableStateOf(false) }
+    var waiting by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val callPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) waiting?.invoke()
+        waiting = null
+    }
+
+    fun run(code: String, goal: Goal, title: String) {
+        val go = { if (Ussd.isOn(ctx)) Ussd.start(ctx, code, goal, title) else askService = true }
+        if (ctx.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) go()
+        else {
+            waiting = go
+            callPermission.launch(Manifest.permission.CALL_PHONE)
+        }
+    }
 
     val target: String? = when (kind) {
         PayKind.SEND -> Dial.phone(number)
@@ -97,21 +119,54 @@ fun PayScreen(snap: Snapshot) {
         Spacer(Modifier.height(14.dp))
         Button(
             onClick = {
-                Payees.expect(ctx, kind, target.orEmpty(), account.trim(), value ?: 0)
-                openMpesa(ctx, Dial.MENU, target.orEmpty())
+                val n = target.orEmpty()
+                val a = value ?: return@Button
+                Payees.expect(ctx, kind, n, account.trim(), a)
+                val title = when (kind) {
+                    PayKind.SEND -> "Sending KSh $a to $n"
+                    PayKind.TILL -> "Paying KSh $a to till $n"
+                    PayKind.PAYBILL -> "Paying KSh $a to $n, account ${account.trim()}"
+                    PayKind.AIRTIME -> "Buying KSh $a airtime"
+                    PayKind.WITHDRAW -> "Withdrawing KSh $a at agent $n"
+                }
+                run(Dial.MENU, Goal(kind, n, account.trim(), a.toString()), title)
             },
             enabled = ready, modifier = Modifier.fillMaxWidth().height(52.dp)
-        ) { Text("Continue in M-PESA", fontWeight = FontWeight.Bold) }
-        if (kind == PayKind.AIRTIME && !target.isNullOrEmpty()) OutlinedButton(
-            onClick = { openMpesa(ctx, Dial.sambaza(value ?: 0, target), "") },
-            enabled = value != null, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(52.dp)
-        ) { Text("Send from my airtime balance") }
+        ) { Text("Pay", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+        if (kind == PayKind.AIRTIME) {
+            OutlinedButton(
+                onClick = { run("*544#", Goal(null), "Safaricom offers") },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(52.dp)
+            ) { Text("See all offers") }
+            if (!target.isNullOrEmpty() && value != null) TextButton(
+                onClick = { run(Dial.sambaza(value, target), Goal(null), "Sharing KSh $value airtime") },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Send from my airtime balance") }
+        }
         Spacer(Modifier.height(16.dp))
         Text(
-            "Your dialer opens with *334#. Press call, choose ${kind.menu}, and paste the number. " +
-                "You enter your PIN only on Safaricom's screen; this app never sees it.",
+            "Safaricom asks for your PIN on its own screen. This app never sees or types it.",
             color = colors.onSurfaceVariant, fontSize = 13.sp
         )
         Spacer(Modifier.height(24.dp))
     }
+
+    if (askService) AlertDialog(
+        onDismissRequest = { askService = false },
+        title = { Text("Turn on payments") },
+        text = {
+            Text(
+                "To fill in M-PESA for you, switch on \"M-PESA Report payments\" under Accessibility, in Downloaded apps.\n\n" +
+                    "If the switch is greyed out, tap it once, then go to Settings, Apps, M-PESA Report, the ⋮ menu, Allow restricted settings."
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { askService = false; ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+                Text("Open settings")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { askService = false; openMpesa(ctx, Dial.MENU, target.orEmpty()) }) { Text("Dial it myself") }
+        }
+    )
 }
