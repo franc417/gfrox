@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 
 /** Checks for a new build in the background, so updates arrive without opening the app. */
 class UpdateJob : JobService() {
@@ -23,17 +24,22 @@ class UpdateJob : JobService() {
         private const val SOON = 2
         private const val SOON_DELAY = 60_000L
 
+        /** Background updates are a convenience: a phone that refuses the job must not take the app down. */
         fun schedule(ctx: Context) {
-            val jobs = ctx.getSystemService(JobScheduler::class.java)
-            if (jobs.getPendingJob(PERIODIC) == null) {
-                jobs.schedule(job(ctx, PERIODIC).setPeriodic(6 * 60 * 60 * 1000L).setPersisted(true).build())
-            }
+            runCatching {
+                val jobs = ctx.getSystemService(JobScheduler::class.java)
+                if (jobs.getPendingJob(PERIODIC) == null) {
+                    jobs.schedule(job(ctx, PERIODIC).setPeriodic(6 * 60 * 60 * 1000L).setPersisted(true).build())
+                }
+            }.onFailure { Log.w("gfrox", "update job not scheduled", it) }
         }
 
         /** A downloaded update waits for the app to be closed; this installs it shortly afterwards. */
         fun soon(ctx: Context) {
-            ctx.getSystemService(JobScheduler::class.java)
-                .schedule(job(ctx, SOON).setMinimumLatency(SOON_DELAY).setOverrideDeadline(SOON_DELAY * 5).build())
+            runCatching {
+                ctx.getSystemService(JobScheduler::class.java)
+                    .schedule(job(ctx, SOON).setMinimumLatency(SOON_DELAY).setOverrideDeadline(SOON_DELAY * 5).build())
+            }.onFailure { Log.w("gfrox", "update job not scheduled", it) }
         }
 
         private fun job(ctx: Context, id: Int) =
