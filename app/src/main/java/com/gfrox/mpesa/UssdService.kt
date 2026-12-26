@@ -144,7 +144,15 @@ class UssdService : AccessibilityService() {
         main.postDelayed(giveUp, 30_000)
 
         val step = session.next(screen)
-        Log.i("gfrox", "ussd ${step.javaClass.simpleName}")   // the step only, never what is on screen
+        Log.i(   // the step only, never what is on screen
+            "gfrox", "ussd " + when (step) {
+                is Step.Send -> "send"
+                is Step.Choose -> "choose"
+                Step.Wait -> "wait"
+                Step.Yours -> "yours"
+                is Step.Finished -> "finished"
+            }
+        )
         when (step) {
             is Step.Send -> {
                 cover().busy()
