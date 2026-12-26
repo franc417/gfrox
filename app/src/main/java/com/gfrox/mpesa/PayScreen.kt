@@ -1,8 +1,13 @@
 package com.gfrox.mpesa
 
 import android.Manifest
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,6 +37,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** Accessibility settings, scrolled to this app's switch and highlighting it where the phone supports that. */
+private fun openAccessibility(ctx: Context) {
+    val me = ComponentName(ctx, UssdService::class.java).flattenToString()
+    ctx.startActivity(
+        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            .putExtra(":settings:fragment_args_key", me)
+            .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", me) })
+    )
+}
+
+private fun openAppInfo(ctx: Context) {
+    ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+}
+
 private fun iconOf(kind: PayKind) = when (kind) {
     PayKind.SEND -> Icons.AutoMirrored.Rounded.Send
     PayKind.TILL -> Icons.Rounded.Storefront
@@ -49,6 +68,8 @@ fun PayScreen(snap: Snapshot) {
     var account by rememberSaveable { mutableStateOf("") }
     var amount by rememberSaveable { mutableStateOf("") }
     val resumes = rememberResumes()
+    val screens = remember(resumes, snap) { UssdMemory.log(ctx) }
+    var taught by remember(resumes) { mutableStateOf(UssdMemory.learned(ctx).isNotEmpty()) }
     val suggestions = remember(kind, snap, resumes) { Payees.suggestions(ctx, kind, snap.txs) }
 
     var askService by remember { mutableStateOf(false) }
@@ -145,9 +166,15 @@ fun PayScreen(snap: Snapshot) {
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            "Safaricom asks for your PIN on its own screen. This app never sees or types it.",
+            "Anything M-PESA asks that the app doesn't know appears here for you to tap, and it remembers. " +
+                "Only your PIN goes into Safaricom's prompt; this app never sees it.",
             color = colors.onSurfaceVariant, fontSize = 13.sp
         )
+        if (screens.isNotEmpty()) TextButton(onClick = {
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, screens)
+            ctx.startActivity(Intent.createChooser(send, "Share M-PESA screens"))
+        }) { Text("Share what M-PESA showed last time") }
+        if (taught) TextButton(onClick = { UssdMemory.forget(ctx); taught = false }) { Text("Forget what Pay has learned") }
         Spacer(Modifier.height(24.dp))
     }
 
@@ -155,15 +182,24 @@ fun PayScreen(snap: Snapshot) {
         onDismissRequest = { askService = false },
         title = { Text("Turn on payments") },
         text = {
-            Text(
-                "To fill in M-PESA for you, switch on \"M-PESA Report payments\" under Accessibility, in Downloaded apps.\n\n" +
-                    "If the switch is greyed out, tap it once, then go to Settings, Apps, M-PESA Report, the ⋮ menu, Allow restricted settings."
-            )
+            Column {
+                Text("Switch on \"M-PESA Report payments\". The app brings you back once it's on.")
+                Text(
+                    "Switch greyed out? Tap it once, then open App info, the ⋮ menu, Allow restricted settings.",
+                    fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp)
+                )
+                TextButton(onClick = {
+                    Ussd.returnUntil = SystemClock.elapsedRealtime() + 10 * 60_000
+                    openAppInfo(ctx)
+                }) { Text("App info") }
+            }
         },
         confirmButton = {
-            TextButton(onClick = { askService = false; ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
-                Text("Open settings")
-            }
+            TextButton(onClick = {
+                askService = false
+                Ussd.returnUntil = SystemClock.elapsedRealtime() + 10 * 60_000
+                openAccessibility(ctx)
+            }) { Text("Open settings") }
         },
         dismissButton = {
             TextButton(onClick = { askService = false; openMpesa(ctx, Dial.MENU, target.orEmpty()) }) { Text("Dial it myself") }

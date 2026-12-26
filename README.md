@@ -7,7 +7,8 @@ your records. Everything stays on the phone; the only network use is checking fo
 
 - **Home:** balance, today's money in and out, latest transactions.
 - **Pay:** enter the number and amount and tap Pay. The app dials `*334#` and fills in the menu until Safaricom
-  asks for your PIN. Airtime offers from `*544#` are listed to tap through.
+  asks for your PIN. Anything the app doesn't recognise appears on its own page to tap or type, and it
+  remembers the answer. Airtime offers from `*544#` are listed to tap through.
 - **Reports:** today, 7 days, this month or any range, saved or shared as PDF.
 - **Fraud checks:** sender, a private log of messages seen arriving, inbox forensics, the running balance, and
   reversals.

@@ -8,6 +8,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.time.ZoneId
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(snap: Snapshot, onOpen: (Tx) -> Unit, onAllowSms: () -> Unit) {
     val ctx = LocalContext.current
@@ -62,9 +64,10 @@ fun HomeScreen(snap: Snapshot, onOpen: (Tx) -> Unit, onAllowSms: () -> Unit) {
     val business = trusted.firstOrNull { it.balance != null && it.business }
     val startOfDay = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
     val today = remember(snap, startOfDay) { snap.txs.filter { it.txTime >= startOfDay && it.counts } }
+    var showSuspicious by remember { mutableStateOf(false) }
     val suspicious = remember(snap) {
         val since = System.currentTimeMillis() - 60L * 86_400_000L
-        snap.txs.count { it.trust == Trust.FLAGGED && it.txTime >= since }
+        snap.txs.filter { it.trust == Trust.FLAGGED && it.txTime >= since }
     }
     val lastSeen = remember(snap) { Store.lastWitness(ctx) }
     val liveOn = ctx.checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
@@ -78,7 +81,8 @@ fun HomeScreen(snap: Snapshot, onOpen: (Tx) -> Unit, onAllowSms: () -> Unit) {
             BalanceCard(
                 balance,
                 today.filter { it.kind == Kind.RECEIVED }.sumOf { it.amount },
-                today.filter { it.kind == Kind.SENT }.sumOf { it.amount }
+                today.filter { it.kind == Kind.SENT }.sumOf { it.amount },
+                snap.fuliza
             )
         }
         if (balance?.trust == Trust.CHECK) item {
@@ -87,8 +91,10 @@ fun HomeScreen(snap: Snapshot, onOpen: (Tx) -> Unit, onAllowSms: () -> Unit) {
         business?.balance?.let {
             item { Text("Business (Pochi) balance: KSh ${fmtMoney(it)}", fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
         }
-        if (suspicious > 0) item {
-            Notice(Icons.Rounded.GppBad, signals.bad, "$suspicious suspicious message(s) in the last 60 days, left out of your totals.")
+        if (suspicious.isNotEmpty()) item {
+            val n = suspicious.size
+            val words = "$n suspicious message${if (n == 1) "" else "s"} in the last 60 days, left out of your totals."
+            Notice(Icons.Rounded.GppBad, signals.bad, words, "View") { showSuspicious = true }
         }
         if (!awake) item {
             Notice(Icons.Rounded.BatteryAlert, signals.warn, "Let the app stay awake so it sees every message arrive.", "Allow") {
@@ -112,10 +118,20 @@ fun HomeScreen(snap: Snapshot, onOpen: (Tx) -> Unit, onAllowSms: () -> Unit) {
         }
         items(snap.txs.take(25)) { t -> TxRow(t, showDay = true) { onOpen(t) } }
     }
+
+    if (showSuspicious) ModalBottomSheet(
+        onDismissRequest = { showSuspicious = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Text("Suspicious messages", fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.padding(horizontal = 20.dp))
+        Text("Not counted in your totals. Tap one to see why.", color = muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+        LazyColumn(Modifier.navigationBarsPadding()) {
+            items(suspicious) { t -> TxRow(t, showDay = true) { showSuspicious = false; onOpen(t) } }
+        }
+    }
 }
 
 @Composable
-private fun BalanceCard(t: Tx?, moneyIn: Double, moneyOut: Double) {
+private fun BalanceCard(t: Tx?, moneyIn: Double, moneyOut: Double, fuliza: Fuliza?) {
     // The card is the inverse of the page: black on light, white on dark.
     val paper = MaterialTheme.colorScheme.onBackground
     val ink = MaterialTheme.colorScheme.background
@@ -128,6 +144,13 @@ private fun BalanceCard(t: Tx?, moneyIn: Double, moneyOut: Double) {
         Text("M-PESA balance", color = faded, fontSize = 14.sp)
         Text(t?.balance?.let { "KSh ${fmtMoney(it)}" } ?: "KSh —", color = ink, fontSize = 36.sp, fontWeight = FontWeight.Bold, style = Tabular)
         Text(t?.let { "As of ${dayOf(it.txTime)}, ${clockOf(it.txTime)}" } ?: "No balance in your messages yet", color = faded, fontSize = 13.sp)
+        val left = t?.balance
+        if (left != null && left < 0.005 && fuliza != null) {   // at zero, what you can still spend is Fuliza
+            fuliza.available?.let {
+                Text("Fuliza available: KSh ${fmtMoney(it)}", color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, style = Tabular, modifier = Modifier.padding(top = 10.dp))
+            }
+            fuliza.owed?.takeIf { it > 0 }?.let { Text("You owe Fuliza KSh ${fmtMoney(it)}", color = faded, fontSize = 13.sp) }
+        }
         Canvas(Modifier.fillMaxWidth().padding(vertical = 16.dp).height(1.dp)) {
             drawLine(
                 ink.copy(alpha = 0.35f), Offset.Zero, Offset(size.width, 0f), strokeWidth = size.height,
@@ -151,6 +174,7 @@ private fun BalanceCard(t: Tx?, moneyIn: Double, moneyOut: Double) {
 private fun Notice(icon: ImageVector, tint: Color, text: String, action: String? = null, onAction: () -> Unit = {}) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = action != null, onClick = onAction)
             .background(MaterialTheme.colorScheme.surfaceVariant).padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

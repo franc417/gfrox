@@ -125,6 +125,19 @@ class LogicTest {
         assertEquals(Trust.VERIFIED, check(old + next).last().trust)
     }
 
+    @Test fun fulizaLimitFollowsRepaymentsAndUse() {
+        val status = fulizaStatus(
+            listOf(
+                "A Confirmed. Ksh 50.00 from your M-PESA has been used to fully pay your outstanding Fuliza M-PESA. " +
+                    "Your available Fuliza M-PESA limit is Ksh 1,000.00. M-PESA balance is Ksh0.00.",
+                "B Confirmed. Fuliza M-PESA amount is Ksh 150.00. Access Fee charged Ksh 1.50. " +
+                    "Total Fuliza M-PESA outstanding amount is Ksh151.50 due on 25/01/27."
+            )
+        )!!
+        assertEquals(848.5, status.available!!, 0.001)
+        assertEquals(151.5, status.owed!!, 0.001)
+    }
+
     @Test fun hashMatchesTheWitnessLogFromEarlierBuilds() {
         val norm = "AAA0000001 Confirmed. Ksh1.00"
         val old = java.security.MessageDigest.getInstance("SHA-256").digest(norm.toByteArray())

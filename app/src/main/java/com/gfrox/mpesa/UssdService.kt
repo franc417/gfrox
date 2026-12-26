@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.InputType
 import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -23,6 +24,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -37,8 +39,11 @@ object Ussd {
     var heading = ""
         private set
 
-    /** The session, unless nothing has happened for a minute: a stale one must never fill in a later dial. */
-    fun live(): UssdSession? = session?.takeIf { SystemClock.elapsedRealtime() - touched < 60_000 }
+    /** Set when the app sends you to switch the service on, so it can bring you back. */
+    @Volatile var returnUntil = 0L
+
+    /** The session, unless idle for three minutes: a stale one must never fill in a later dial. */
+    fun live(): UssdSession? = session?.takeIf { SystemClock.elapsedRealtime() - touched < 180_000 }
     fun touch() { touched = SystemClock.elapsedRealtime() }
     fun end() { session = null }
 
@@ -53,7 +58,8 @@ object Ussd {
 
     /** Dials [code] and lets the service fill in what it recognises. Needs CALL_PHONE and the service on. */
     fun start(ctx: Context, code: String, goal: Goal, title: String) {
-        session = UssdSession(goal)
+        session = UssdSession(goal, UssdMemory.learned(ctx))
+        UssdMemory.begin(ctx, title)
         heading = title
         started = SystemClock.elapsedRealtime()
         touch()
@@ -70,7 +76,16 @@ class UssdService : AccessibilityService() {
     private val read = Runnable { look() }
     private val giveUp = Runnable { handBack("M-PESA is taking too long. Finish or cancel on this screen.") }
 
-    override fun onServiceConnected() { instance = this }
+    override fun onServiceConnected() {
+        instance = this
+        if (SystemClock.elapsedRealtime() >= Ussd.returnUntil) return
+        Ussd.returnUntil = 0
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        )
+        Toast.makeText(this, "Payments are on. Tap Pay to continue.", Toast.LENGTH_LONG).show()
+    }
 
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
@@ -88,6 +103,10 @@ class UssdService : AccessibilityService() {
 
     fun began() {
         seen = ""
+        awaitMpesa()
+    }
+
+    private fun awaitMpesa() {
         main.removeCallbacks(giveUp)
         main.postDelayed(giveUp, 30_000)
     }
@@ -112,8 +131,8 @@ class UssdService : AccessibilityService() {
         val id = node.viewIdResourceName.orEmpty()
         val text = node.text?.toString()?.trim().orEmpty()
         when {
-            type.endsWith("EditText") -> into.input = node
-            type.endsWith("Button") -> {
+            node.isEditable || type.endsWith("EditText") -> into.input = node
+            type.endsWith("Button") || (node.isClickable && text.lowercase() in BUTTON_WORDS) -> {
                 into.buttons++
                 if (id.endsWith("button1") || text.equals("send", true) || text.equals("ok", true)) into.send = node
                 else if (id.endsWith("button2") || text.equals("cancel", true)) into.cancel = node
@@ -140,35 +159,64 @@ class UssdService : AccessibilityService() {
         if (signature == seen) return
         seen = signature
         Ussd.touch()
-        main.removeCallbacks(giveUp)
-        main.postDelayed(giveUp, 30_000)
+        awaitMpesa()
 
         val step = session.next(screen)
-        Log.i(   // the step only, never what is on screen
-            "gfrox", "ussd " + when (step) {
-                is Step.Send -> "send"
-                is Step.Choose -> "choose"
-                Step.Wait -> "wait"
-                Step.Yours -> "yours"
-                is Step.Finished -> "finished"
-            }
-        )
+        val note = when (step) {
+            is Step.Send -> "typed ${step.reply}"
+            is Step.Choose -> "asked (menu)"
+            is Step.Ask -> "asked (question)"
+            Step.Wait -> "waiting"
+            Step.Yours -> "PIN, left to you"
+            is Step.Finished -> "finished"
+        }
+        Log.i("gfrox", "ussd " + note.substringBefore(' '))   // never what is on screen
+        if (step != Step.Wait) UssdMemory.record(this, if (step == Step.Yours) "[PIN screen]" else screen.text, note)
         when (step) {
             is Step.Send -> {
                 cover().busy()
                 if (!reply(d, step.reply)) handBack("Couldn't fill this in. Please continue here.")
             }
-            is Step.Choose -> cover().choose(step.title, step.options) { option ->
-                cover().busy()
-                Ussd.touch()
+            is Step.Choose -> {
+                main.removeCallbacks(giveUp)   // waiting for you now, not for M-PESA
+                cover().choose(step.title, step.options) { option ->
+                    if (session.goal.kind != null && learnable(option.label)) {
+                        UssdMemory.learn(this, session.key(step.id), "pick:" + normal(option.label))
+                    }
+                    answer(option.key, "you chose ${option.label}")
+                }
+            }
+            is Step.Ask -> {
                 main.removeCallbacks(giveUp)
-                main.postDelayed(giveUp, 30_000)
-                val fresh = dialog()
-                if (fresh == null || !reply(fresh, option.key)) handBack("Please continue on this screen.")
+                cover().ask(step.text, fills(session.goal)) { value, field ->
+                    if (field != null && session.goal.kind != null) UssdMemory.learn(this, session.key(step.id), "field:$field")
+                    answer(value, "you answered")
+                }
             }
             Step.Wait -> cover().busy()
             Step.Yours, is Step.Finished -> handBack(null)
         }
+    }
+
+    private fun answer(value: String, note: String) {
+        Ussd.touch()
+        UssdMemory.record(this, "", note)
+        cover().busy()
+        awaitMpesa()
+        val fresh = dialog()
+        if (fresh == null || !reply(fresh, value)) handBack("Please continue on this screen.")
+    }
+
+    /** What you typed on the Pay screen, offered as one-tap answers. */
+    private fun fills(goal: Goal): List<Triple<String, String, String>> {
+        val number = when (goal.kind) {
+            PayKind.TILL -> "Till"
+            PayKind.PAYBILL -> "Paybill"
+            PayKind.WITHDRAW -> "Agent"
+            else -> "Phone number"
+        }
+        return listOf(Triple(number, goal.number, "number"), Triple("Account", goal.account, "account"), Triple("Amount", goal.amount, "amount"))
+            .filter { it.second.isNotBlank() }
     }
 
     /** Uncovers Safaricom's own dialog and stops touching it. */
@@ -193,6 +241,7 @@ class UssdService : AccessibilityService() {
     companion object {
         @Volatile var instance: UssdService? = null
         private val PHONE_APPS = setOf("com.android.phone")
+        private val BUTTON_WORDS = setOf("send", "cancel", "ok", "reply", "tuma", "ghairi")
     }
 }
 
@@ -212,17 +261,16 @@ private class Cover(private val ctx: Context, title: String, onCancel: () -> Uni
         setPadding(dp(24), dp(56), dp(24), dp(40))
     }
 
+    private val params = WindowManager.LayoutParams(
+        MATCH_PARENT, MATCH_PARENT, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.OPAQUE
+    ).apply { softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE }
+
     init {
         page.addView(label(title, 22f).apply { paint.isFakeBoldText = true })
         page.addView(ScrollView(ctx).apply { addView(body) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         page.addView(button("Cancel") { onCancel() })
-        windows.addView(
-            page,
-            WindowManager.LayoutParams(
-                MATCH_PARENT, MATCH_PARENT, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.OPAQUE
-            )
-        )
+        windows.addView(page, params)
         busy()
     }
 
@@ -243,7 +291,31 @@ private class Cover(private val ctx: Context, title: String, onCancel: () -> Uni
 
     private fun spaced(top: Int) = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(top) }
 
+    /** The page takes the keyboard only while a typed answer is wanted. */
+    private fun typing(on: Boolean) {
+        val flags = if (on) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        if (params.flags == flags) return
+        params.flags = flags
+        runCatching { windows.updateViewLayout(page, params) }
+    }
+
+    fun ask(text: String, fills: List<Triple<String, String, String>>, onAnswer: (String, String?) -> Unit) {
+        typing(true)
+        body.removeAllViews()
+        body.addView(label(text, 16f), spaced(16))
+        fills.forEach { (name, value, field) -> body.addView(button("$name: $value") { onAnswer(value, field) }, spaced(10)) }
+        val input = EditText(ctx).apply {
+            hint = "Or type your answer"
+            setTextColor(ink)
+            setHintTextColor(Color.GRAY)
+            inputType = InputType.TYPE_CLASS_TEXT
+        }
+        body.addView(input, spaced(14))
+        body.addView(button("Send") { input.text.toString().trim().takeIf { it.isNotEmpty() }?.let { onAnswer(it, null) } }, spaced(10))
+    }
+
     fun busy() {
+        typing(false)
         body.removeAllViews()
         val spinner = ProgressBar(ctx).apply { indeterminateTintList = ColorStateList.valueOf(ink) }
         body.addView(spinner, LinearLayout.LayoutParams(dp(48), dp(48)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(120) })
@@ -251,6 +323,7 @@ private class Cover(private val ctx: Context, title: String, onCancel: () -> Uni
     }
 
     fun choose(title: String, options: List<Option>, onPick: (Option) -> Unit) {
+        typing(false)
         body.removeAllViews()
         if (title.isNotEmpty()) body.addView(label(title, 16f), spaced(16))
         options.forEach { option -> body.addView(button(option.label) { onPick(option) }, spaced(10)) }

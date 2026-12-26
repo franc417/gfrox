@@ -17,7 +17,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** Verified transactions, newest first. */
-data class Snapshot(val txs: List<Tx> = emptyList(), val loading: Boolean = true, val permitted: Boolean = true)
+data class Snapshot(
+    val txs: List<Tx> = emptyList(), val loading: Boolean = true, val permitted: Boolean = true, val fuliza: Fuliza? = null
+)
 
 object Repo {
     private val flow = MutableStateFlow(Snapshot())
@@ -112,7 +114,12 @@ object Repo {
             Verifier.dedupe(txs), witnesses.mapTo(HashSet()) { it.key }, Store.baseId(ctx),
             defaultSmsApp = Telephony.Sms.getDefaultSmsPackage(ctx).orEmpty()
         )
-        flow.value = Snapshot(verified.sortedByDescending { it.txTime }, loading)
+        val fuliza = fulizaStatus(
+            (rows.filter { Verifier.isGenuine(it.address) && it.body.contains("fuliza", true) }.map { it.date to it.body } +
+                witnesses.filter { Verifier.isGenuine(it.sender) && it.body.contains("fuliza", true) }.map { it.local to it.body })
+                .distinctBy { Hash.of(it.second) }.sortedBy { it.first }.map { it.second }
+        )
+        flow.value = Snapshot(verified.sortedByDescending { it.txTime }, loading, fuliza = fuliza)
         Log.i("gfrox", "${verified.size} messages ready ${SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()} ms after start")
     }
 
