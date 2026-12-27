@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.TimeZone
 
 /** Sample messages written in M-PESA's format; they are not real transactions. */
 class LogicTest {
@@ -108,6 +109,75 @@ class LogicTest {
         assertEquals(521.0, r.balance!!, 0.001)
         assertEquals(Trust.VERIFIED, r.trust)
         assertFalse(r.counts)
+    }
+
+    @Test fun messageTimesAreKenyanWhateverZoneThePhoneIsIn() {
+        val was = TimeZone.getDefault()
+        try {
+            val body = "AAA0000001 Confirmed.You have received Ksh1.00 from A B 0712345678 $day 8:00 AM New M-PESA balance is Ksh1.00."
+            TimeZone.setDefault(TimeZone.getTimeZone("Africa/Nairobi"))
+            val home = MpesaParser.parse(body, 0L, "MPESA")!!.txTime
+            TimeZone.setDefault(TimeZone.getTimeZone("Europe/London"))
+            assertEquals(home, MpesaParser.parse(body, 0L, "MPESA")!!.txTime)
+        } finally {
+            TimeZone.setDefault(was)
+        }
+    }
+
+    private fun paid(code: String, at: String, left: String, seenLive: Boolean = true) = sms(
+        "$code Confirmed. Ksh100.00 sent to MARY W 0722000000 $day $at. New M-PESA balance is Ksh$left. Transaction cost, Ksh7.00.",
+        seenLive = seenLive
+    )
+
+    @Test fun twoPaymentsInOneMinuteDeliveredOutOfOrderAreBothGenuine() {
+        val h = history()
+        // Paid in this order: BBB1 (leaves 814), then BBB2 (leaves 707). The second text arrived first.
+        val second = paid("BBB0000002", "11:00 AM", "707.00")
+        val first = paid("BBB0000001", "11:00 AM", "814.00").copy(receivedTime = second.receivedTime + 30_000)
+        assertTrue(check(h + second + first).all { it.trust == Trust.VERIFIED })
+        assertTrue(check(h + second + first + paid("BBB0000003", "11:30 AM", "600.00")).all { it.trust == Trust.VERIFIED })
+        assertEquals(707.0, check(h + second + first).sortedWith(Verifier.NEWEST_FIRST).first().balance!!, 0.001)
+    }
+
+    @Test fun aFulizaRepaymentCarryingItsDepositsCodeIsNotABreak() {
+        val h = history()
+        val out = sms("CCC0000001 Confirmed. Ksh921.00 sent to MARY W 0722000000 $day 11:00 AM. New M-PESA balance is Ksh0.00. Transaction cost, Ksh0.00.", seenLive = true)
+        val got = sms("CCC0000002 Confirmed.You have received Ksh500.00 from JOHN DOE 0712345678 $day 11:10 AM New M-PESA balance is Ksh500.00.", seenLive = true)
+        val repaid = sms("CCC0000002 Confirmed. Ksh101.00 from your M-PESA has been used to fully pay your outstanding Fuliza M-PESA. M-PESA balance is Ksh399.00.", seenLive = true)
+            .copy(txTime = got.txTime + 30_000, receivedTime = got.txTime + 30_000, dateSent = got.txTime + 31_000)
+        assertTrue(check(h + out + got + repaid + paid("CCC0000003", "11:30 AM", "292.00")).all { it.trust == Trust.VERIFIED })
+        // Seeing only the deposit arrive doesn't make the repayment an edited copy of it.
+        live.remove(repaid.code + ":" + repaid.hash)
+        assertEquals(Trust.VERIFIED, check(h + out + got + repaid).last().trust)
+    }
+
+    @Test fun anUnrecognisedMessageThatStatesTheBalanceKeepsTheTrail() {
+        val h = history()
+        val other = sms("DDD0000001 Confirmed. You have invested Ksh500.00 in a fund $day 11:00 AM. New M-PESA balance is Ksh421.00.", seenLive = true)
+        assertEquals(TxType.UNKNOWN, other.type)
+        val r = check(h + other + paid("DDD0000002", "11:30 AM", "314.00"))
+        assertTrue(r.all { it.trust == Trust.VERIFIED })
+        assertFalse(r.first { it.type == TxType.UNKNOWN }.counts)
+    }
+
+    @Test fun aMovementTheAppNeverSawDoesNotHideARealPayment() {
+        // 500 left the wallet with no message the app has, and this payment's text arrived while it slept.
+        val h = history()
+        val r = Verifier.verify(h + paid("EEE0000001", "11:30 AM", "314.00", seenLive = false), live, 7L, 4_000_000_000_000L).last()
+        assertEquals(Trust.CHECK, r.trust)
+        assertTrue(r.counts)
+    }
+
+    @Test fun aLookalikeSenderIsNotMpesa() {
+        for (sender in listOf("M-PESA", "MPESA.", "M PESA", "MPESA1")) {
+            assertEquals(sender, Trust.FLAGGED, check(history() + sms(fake, sender = sender, seenLive = true)).last().trust)
+        }
+        assertTrue(Verifier.isGenuine("MPESA"))
+    }
+
+    @Test fun aReceiptThatStatesNoBalanceNeedsChecking() {
+        val bare = sms("FFF0000001 Confirmed.You have received Ksh5,000.00 from PETER K 0700000000 $day 11:30 AM.", seenLive = true)
+        assertEquals(Trust.CHECK, check(history() + bare).last().trust)
     }
 
     @Test fun numbersAndDialStrings() {
