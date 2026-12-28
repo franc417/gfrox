@@ -48,8 +48,15 @@ jobs:
           TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           cert() { "$TOOLS/apksigner" verify --print-certs "$1" | grep -m1 'SHA-256' | awk '{print $NF}'; }
           NEW=$(cert "mpesa-report-${{ github.run_number }}.apk")
-          gh release download latest --pattern '*.apk' --dir released
-          OLD=$(cert released/*.apk)
+          # A publish that failed halfway leaves no release; that mustn't block every later build.
+          if gh release download latest --pattern '*.apk' --dir released 2> download.log; then
+            OLD=$(cert released/*.apk)
+          elif grep -qiE "release not found|no assets" download.log; then
+            echo "::warning::No published APK to compare the signing key with"
+            OLD=$NEW
+          else
+            cat download.log; exit 1
+          fi
           DEBUGGABLE=$("$TOOLS/aapt2" dump badging "mpesa-report-${{ github.run_number }}.apk" | grep -c application-debuggable || true)
           echo "::notice title=Signing::new=$NEW released=$OLD debuggable=$DEBUGGABLE"
           [ "$NEW" = "$OLD" ] || { echo "::error::Signed with a different key than the published release"; exit 1; }
