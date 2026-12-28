@@ -119,7 +119,7 @@ object Repo {
                 witnesses.filter { Verifier.isGenuine(it.sender) && it.body.contains("fuliza", true) }.map { it.local to it.body })
                 .distinctBy { Hash.of(it.second) }.sortedBy { it.first }.map { it.second }
         )
-        flow.value = Snapshot(verified.sortedByDescending { it.txTime }, loading, fuliza = fuliza)
+        flow.value = Snapshot(verified.sortedWith(Verifier.NEWEST_FIRST), loading, fuliza = fuliza)
         Log.i("gfrox", "${verified.size} messages ready ${SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()} ms after start")
     }
 

@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,15 +15,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.GppBad
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +68,7 @@ fun HomeScreen(snap: Snapshot, onOpen: (Tx) -> Unit, onAllowSms: () -> Unit) {
         snap.txs.filter { it.trust == Trust.FLAGGED && it.txTime >= since }
     }
     val lastSeen = remember(snap) { Store.lastWitness(ctx) }
+    val blocked = remember(resumes) { Updater.isAuto(ctx) && !ctx.packageManager.canRequestPackageInstalls() }
     val liveOn = ctx.checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -100,6 +99,14 @@ fun HomeScreen(snap: Snapshot, onOpen: (Tx) -> Unit, onAllowSms: () -> Unit) {
             Notice(Icons.Rounded.BatteryAlert, signals.warn, "Let the app stay awake so it sees every message arrive.", "Allow") {
                 ctx.startActivity(
                     Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
+        if (blocked) item {
+            Notice(Icons.Rounded.SystemUpdate, signals.warn, "Allow installs so new versions arrive on their own.", "Allow") {
+                ctx.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }
@@ -151,12 +158,7 @@ private fun BalanceCard(t: Tx?, moneyIn: Double, moneyOut: Double, fuliza: Fuliz
             }
             fuliza.owed?.takeIf { it > 0 }?.let { Text("You owe Fuliza KSh ${fmtMoney(it)}", color = faded, fontSize = 13.sp) }
         }
-        Canvas(Modifier.fillMaxWidth().padding(vertical = 16.dp).height(1.dp)) {
-            drawLine(
-                ink.copy(alpha = 0.35f), Offset.Zero, Offset(size.width, 0f), strokeWidth = size.height,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f))
-            )
-        }
+        Perforation(Modifier.padding(vertical = 16.dp), ink.copy(alpha = 0.35f))
         Row {
             Column(Modifier.weight(1f)) {
                 Text("In today", color = faded, fontSize = 13.sp)

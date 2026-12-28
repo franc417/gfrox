@@ -9,6 +9,7 @@ import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +53,7 @@ object Updater {
     val state: StateFlow<UpdateState> = flow
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
+    @Volatile private var reached = 0L   // when GitHub last answered, in time since boot
 
     fun currentBuild(ctx: Context): Long = ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode
 
@@ -63,11 +65,17 @@ object Updater {
     /** Installing kills the app, so never do it while it's on screen or a payment is under way. */
     private fun inUse() = Repo.visible || Ussd.busy()
 
+    /** A connection has come up while the app is open: check, unless GitHub answered in the last few minutes. */
+    fun checkIfDue(ctx: Context) {
+        if (reached == 0L || SystemClock.elapsedRealtime() - reached > 5 * 60_000) check(ctx)
+    }
+
     /**
      * Looks for a newer build. With automatic updates on, downloads it and, on Android 12 or newer, installs it
-     * without asking once nobody is using the app. [done] runs when this check is over.
+     * without asking once nobody is using the app. If GitHub can't be reached, [retryWhenOnline] queues another
+     * check for when there's a connection. [done] runs when this check is over.
      */
-    fun check(ctx: Context, done: () -> Unit = {}) {
+    fun check(ctx: Context, retryWhenOnline: Boolean = true, done: () -> Unit = {}) {
         if (job?.isActive == true || flow.value is UpdateState.Installing) return done()
         val app = ctx.applicationContext
         if (flow.value !is UpdateState.Ready) flow.value = UpdateState.Checking
@@ -75,15 +83,20 @@ object Updater {
             var found: Release? = null
             try {
                 val r = latest()
+                reached = SystemClock.elapsedRealtime()
                 if (r == null || r.build <= currentBuild(app)) flow.value = UpdateState.UpToDate
                 else {
                     found = r
                     flow.value = UpdateState.Available(r)
                     val stopped = prefs(app).getLong("stopped", -1L) == r.build
-                    if (isAuto(app) && !stopped && app.packageManager.canRequestPackageInstalls()) {
-                        val file = download(app, r)
-                        if (Build.VERSION.SDK_INT >= 31 && !inUse()) install(app, file, r)
-                        else flow.value = UpdateState.Ready(r)
+                    if (isAuto(app) && !stopped) {
+                        if (app.packageManager.canRequestPackageInstalls()) {
+                            val file = download(app, r)
+                            if (Build.VERSION.SDK_INT >= 31 && !inUse()) install(app, file, r)
+                            else flow.value = UpdateState.Ready(r)
+                        } else if (!Repo.visible) {
+                            askToAllow(app, r)
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -91,10 +104,23 @@ object Updater {
             } catch (e: Exception) {
                 val message = if (found == null) "Couldn't reach GitHub. Check your connection and try again." else e.message
                 flow.value = UpdateState.Failed(message ?: "Update failed", found)
+                if (found == null && retryWhenOnline) UpdateJob.whenOnline(app)
             } finally {
                 done()
             }
         }
+    }
+
+    /** Without the install permission nothing can arrive on its own: say so, once for each build. */
+    private fun askToAllow(ctx: Context, r: Release) {
+        if (prefs(ctx).getLong("asked", -1L) == r.build) return
+        prefs(ctx).edit().putLong("asked", r.build).apply()
+        val allow = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        Notifier.note(
+            ctx, "Update ready", "Tap to let M-PESA Report install its own updates.",
+            PendingIntent.getActivity(ctx, 3, allow, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        )
     }
 
     /** A plain release file rather than GitHub's API, which rate-limits shared mobile IP addresses. */

@@ -98,7 +98,7 @@ class SmsReceiver : BroadcastReceiver() {
             Witness(tx.code + ":" + tx.hash, tx.code, sender, body, first.timestampMillis, now,
                 first.serviceCenterAddress ?: "", first.protocolIdentifier)
         )
-        Notifier.show(context, tx)
+        if (tx.type != TxType.UNKNOWN) Notifier.show(context, tx)   // nothing to announce but a balance
         if (Verifier.isGenuine(sender)) Payees.learn(context, tx)
         if (Repo.visible) {
             val app = context.applicationContext

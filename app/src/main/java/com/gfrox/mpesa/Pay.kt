@@ -75,7 +75,8 @@ object Payees {
                 }
             }
         return (saved(ctx).filter { it.first == kind.name }.map { it.second }.asSequence() + history)
-            .distinctBy { it.number + "/" + it.account }.take(8).toList()
+            // A withdrawal saved here has the store number; the same agent from history doesn't.
+            .distinctBy { if (kind == PayKind.WITHDRAW) it.number else it.number + "/" + it.account }.take(8).toList()
     }
 }
 
