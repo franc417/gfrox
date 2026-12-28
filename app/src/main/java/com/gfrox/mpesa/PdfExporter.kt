@@ -94,7 +94,7 @@ object PdfExporter {
         val file = File(dir, "mpesa_report_${from}_to_${to}.pdf")
         val doc = PdfDocument()
         val w = Writer(doc)
-        val good = txs.filter { it.trust != Trust.FLAGGED }
+        val good = txs.filter { it.trust != Trust.FLAGGED && it.type != TxType.UNKNOWN }   // no amount to list
         val flagged = txs.filter { it.trust == Trust.FLAGGED }
 
         w.newPage()

@@ -10,7 +10,8 @@ enum class Kind { SENT, RECEIVED }
 enum class TxType(val label: String) {
     SEND_MONEY("Send money"), PAYBILL("Paybill"), TILL("Till"), POCHI("Pochi"),
     WITHDRAW("Withdrawal"), AIRTIME("Airtime"), RECEIVED("Received"), DEPOSIT("Deposit"),
-    SAVINGS("Savings transfer"), FULIZA("Fuliza repayment"), REVERSAL("Reversal"), OTHER("Other")
+    SAVINGS("Savings transfer"), FULIZA("Fuliza repayment"), REVERSAL("Reversal"), OTHER("Other"),
+    UNKNOWN("Other M-PESA message")   // not read, kept only for the balance it states
 }
 
 /** VERIFIED = genuine sender and nothing contradicts it; CHECK = something is off; FLAGGED = likely fake or duplicate. */
@@ -41,12 +42,13 @@ data class Tx(
     val fee: Double = 0.0,           // "Transaction cost" charged on this message
     val business: Boolean = false,   // the balance is the business (Pochi) wallet, not M-PESA
     val reverses: String = "",       // for a reversal: the code it undoes
-    val reversed: Boolean = false
+    val reversed: Boolean = false,
+    val position: Int = -1           // place in the balance trail, to order messages that share a minute
 ) {
     val hash: String by lazy { Hash.of(body) }
 
     /** Whether this belongs in money-in / money-out totals. */
-    val counts: Boolean get() = trust != Trust.FLAGGED && !reversed && type != TxType.SAVINGS
+    val counts: Boolean get() = trust != Trust.FLAGGED && !reversed && type != TxType.SAVINGS && type != TxType.UNKNOWN
 }
 
 object Hash {
@@ -71,6 +73,8 @@ object MpesaParser {
     private val I = RegexOption.IGNORE_CASE
     private const val NUM = "([+\\d][\\d\\s*]{6,}[\\d*])"
     private const val KSH = "Ksh\\s?([\\d,]+(?:\\.\\d+)?)"
+    // M-PESA writes Kenyan time into its messages, whatever zone the phone is set to.
+    private val KENYA = ZoneId.of("Africa/Nairobi")
 
     // Compiled once: building these per message is what made loading slow.
     private val codeRe = Regex("^([A-Z0-9]{10})\\b")
@@ -173,10 +177,15 @@ object MpesaParser {
                     sentNameRe.find(text)?.let { type = TxType.SEND_MONEY; name = it.groupValues[1] }
                 }
             }
-            else -> return null
+            else -> {
+                // Not a kind this reads, but one that states the wallet balance keeps the balance trail whole.
+                if (business || !Verifier.isGenuine(sender) || mainBalanceRe.find(text) == null) return null
+                kind = Kind.SENT
+                type = TxType.UNKNOWN
+            }
         }
 
-        val amount = num(amountRe.find(text)?.groupValues?.get(1)) ?: return null
+        val amount = if (type == TxType.UNKNOWN) 0.0 else num(amountRe.find(text)?.groupValues?.get(1)) ?: return null
         val balanceMatch = mainBalanceRe.find(text) ?: if (savings == null) anyBalanceRe.find(text) else null
         return Tx(
             code, kind, type, amount, dateRe.find(text)?.let(::time) ?: receivedAt, receivedAt,
@@ -193,7 +202,7 @@ object MpesaParser {
         val hour = h.toInt() % 12 + if (ap.equals("p", ignoreCase = true)) 12 else 0
         return runCatching {
             LocalDateTime.of(year, mo.toInt(), d.toInt(), hour, min.toInt())
-                .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                .atZone(KENYA).toInstant().toEpochMilli()
         }.getOrNull()
     }
 }

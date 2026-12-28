@@ -6,9 +6,9 @@ your records. Everything stays on the phone; the only network use is checking fo
 ## What it does
 
 - **Home:** balance, today's money in and out, latest transactions.
-- **Pay:** enter the number and amount and tap Pay. The app dials `*334#` and fills in the menu until Safaricom
-  asks for your PIN. Anything the app doesn't recognise appears on its own page to tap or type, and it
-  remembers the answer. Airtime offers from `*544#` are listed to tap through.
+- **Pay:** send, pay a till or paybill, buy airtime or withdraw. Enter the details and tap the button: the app
+  dials `*334#` and fills in M-PESA's menus behind its own screen until Safaricom's PIN prompt. Airtime offers from
+  `*544#` are listed to pick from, and bought for the number typed, or your own line if it's empty.
 - **Reports:** today, 7 days, this month or any range, saved or shared as PDF.
 - **Fraud checks:** sender, a private log of messages seen arriving, inbox forensics, the running balance, and
   reversals.
@@ -21,15 +21,19 @@ payment with Safaricom. It shows that a message arrived and is consistent with t
 ## Payments
 
 Android only lets an app drive a multi-step USSD menu through an accessibility service. Turn on "M-PESA Report
-payments" once. The service is limited to the phone app, acts only after you tap Pay, never types a PIN, and stops
-as soon as a screen is not one it recognises.
+payments" once. The service is limited to the phone app and acts only after you tap a payment button. It reads menus
+by their words, types only what you entered, and never types a number or amount into a menu, or a PIN. Anything
+that agrees to something (a confirmation, Fuliza) is yours to tap. A connection problem, a screen it doesn't
+recognise or a long silence ends the attempt, closes M-PESA's dialog and offers to try again or go home. The screens
+seen can be shared for fixing, with numbers and names hidden.
 
 ## Install
 
 Download the APK from the **latest** release and open it. Android 10 or newer. Install it over an existing copy to
-keep its history. After that the app updates itself: it checks at
-launch and every few hours, and on Android 12 or newer installs without asking once you've closed it. A
-notification says when it has. The switch for this is behind the icon at the top right.
+keep its history. After that the app updates itself. It checks GitHub when opened, when a connection comes back
+and every hour; allow installs from the app once when asked. Android 12 or newer then installs new builds without
+asking once you've closed the app (the first may still ask you to confirm), and a notification says when it has.
+The switch for this is behind the icon at the top right.
 
 ## Development
 
