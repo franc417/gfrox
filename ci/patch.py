@@ -7,14 +7,27 @@ def sub(path, old, new):
 src = "app/src/main/java/com/gfrox/mpesa/"
 svc = src + "UssdService.kt"
 sub(svc, 'setOf("com.android.phone")', 'setOf("com.android.phone", "com.gfrox.mpesa")')
+# Only dialogs, never the app's own screens, which share the test package.
+sub(svc, 'roots.firstOrNull { it.packageName?.toString() in PHONE_APPS }',
+    'roots.firstOrNull { it.packageName?.toString() in PHONE_APPS && it.findAccessibilityNodeInfosByViewId("android:id/message").isNotEmpty() }')
 sub(svc, 'ctx.startActivity(Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(code))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))',
     'ctx.startActivity(Intent(ctx, FakeUssdActivity::class.java).putExtra("code", code).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))')
-LOG = 'b.postDelayed({ val p = IntArray(2); b.getLocationOnScreen(p); Log.i("cover", "%s ${p[0] + b.width / 2} ${p[1] + b.height / 2}") }, 500)'
-sub(svc, "options.forEach { option -> body.addView(button(option.label) { onPick(option) }, spaced(10)) }",
-    "options.forEach { option -> val b = button(option.label) { onPick(option) }; body.addView(b, spaced(10)); " + LOG % "${option.key}" + " }")
-sub(svc, 'fills.forEach { (name, value, field) -> body.addView(button("$name: $value") { onAnswer(value, field) }, spaced(10)) }',
-    'fills.forEach { (name, value, field) -> val b = button("$name: $value") { onAnswer(value, field) }; body.addView(b, spaced(10)); ' + LOG % "$field" + " }")
-sub("app/src/main/res/xml/ussd_service.xml", 'packageNames="com.android.phone"', 'packageNames="com.android.phone,com.gfrox.mpesa"')
-manifest = "app/src/main/AndroidManifest.xml"
-sub(manifest, "</application>", '<activity android:name=".FakeUssdActivity" android:theme="@android:style/Theme.Material.Light.NoActionBar" />\n    </application>')
+cover = src + "Cover.kt"
+# named by hand: R8 renames classes, so the default toString of an object is unreadable
+sub(cover, 'state.value = summary to next',
+    'android.util.Log.i("cover", "state " + when (next) { CoverState.Working -> "working"; is CoverState.Choose -> "choose " + next.title.replace("\\n", " ").take(40) + " " + next.options.map { it.label }; is CoverState.Warn -> "warn"; is CoverState.Result -> "result " + next.title + ": " + next.message.take(90) }); state.value = summary to next')
+sub(cover, 'Modifier.fillMaxWidth().clickable { actions.pick(option) }',
+    'Modifier.fillMaxWidth().then(spot("opt-${option.key}")).clickable { actions.pick(option) }')
+sub(cover, 'Button(onClick = actions.proceed, modifier = wide)', 'Button(onClick = actions.proceed, modifier = wide.then(spot("continue")))')
+sub(cover, 'Button(onClick = actions.retry, modifier = wide)', 'Button(onClick = actions.retry, modifier = wide.then(spot("retry")))')
+sub(cover, 'TextButton(onClick = actions.home, modifier = Modifier.fillMaxWidth())',
+    'TextButton(onClick = actions.home, modifier = Modifier.fillMaxWidth().then(spot("home")))')
+sub(cover, 'Button(onClick = actions.home, modifier = wide)', 'Button(onClick = actions.home, modifier = wide.then(spot("done")))')
+sub(cover, 'TextButton(onClick = actions.cancel) { Text("Cancel") }', 'TextButton(onClick = actions.cancel, modifier = spot("cancel")) { Text("Cancel") }')
 shutil.copy("ci/FakeUssdActivity.kt", src)
+shutil.copy("ci/Spot.kt", src)
+sub("app/src/main/res/xml/ussd_service.xml", 'packageNames="com.android.phone"', 'packageNames="com.android.phone,com.gfrox.mpesa"')
+sub("app/src/main/AndroidManifest.xml", "</application>",
+    '<activity android:name=".FakeUssdActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar" />\n    </application>')
+# never offered an update: the released build is newer than this test copy's run number
+sub("app/build.gradle.kts", 'versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()', 'versionCode = 100000')
