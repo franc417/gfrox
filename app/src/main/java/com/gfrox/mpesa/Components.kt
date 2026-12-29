@@ -215,18 +215,18 @@ fun <T> Segmented(
     modifier: Modifier = Modifier, icon: ((T) -> ImageVector)? = null
 ) {
     val colors = MaterialTheme.colorScheme
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.surfaceVariant).padding(4.dp)) {
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.surfaceVariant).padding(3.dp)) {
         options.forEach { option ->
             val on = option == selected
             val ink = if (on) colors.onPrimary else colors.onSurfaceVariant
             Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (on) colors.primary else Color.Transparent)
+                Modifier.weight(1f).clip(RoundedCornerShape(11.dp)).background(if (on) colors.primary else Color.Transparent)
                     .selectable(selected = on, role = Role.Tab) { onSelect(option) }
-                    .padding(vertical = if (icon == null) 10.dp else 8.dp),
+                    .padding(vertical = if (icon == null) 9.dp else 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (icon != null) Icon(icon(option), contentDescription = null, tint = ink, modifier = Modifier.padding(bottom = 3.dp).size(20.dp))
-                Text(label(option), color = ink, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                if (icon != null) Icon(icon(option), contentDescription = null, tint = ink, modifier = Modifier.padding(bottom = 2.dp).size(17.dp))
+                Text(label(option), color = ink, fontSize = 11.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
             }
         }
     }
@@ -239,15 +239,15 @@ fun SlipField(
     modifier: Modifier = Modifier, keyboard: KeyboardType = KeyboardType.Text, error: String? = null
 ) {
     val colors = MaterialTheme.colorScheme
-    val style = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface, fontFeatureSettings = "tnum")
+    val style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium, color = colors.onSurface, fontFeatureSettings = "tnum")
     Column(modifier.fillMaxWidth()) {
-        Text(label, fontSize = 13.sp, color = colors.onSurfaceVariant)
+        Text(label, fontSize = 11.sp, color = colors.onSurfaceVariant)
         Row(verticalAlignment = Alignment.CenterVertically) {
             BasicTextField(
                 value = value, onValueChange = onChange, singleLine = true, textStyle = style,
                 cursorBrush = SolidColor(colors.onSurface),
                 keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Next),
-                modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                modifier = Modifier.weight(1f).padding(vertical = 6.dp),
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (value.isEmpty()) Text(placeholder, style = style.copy(color = colors.outline, fontWeight = FontWeight.Normal))
@@ -255,10 +255,11 @@ fun SlipField(
                     }
                 }
             )
-            if (value.isNotEmpty()) IconButton(onClick = { onChange("") }, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Rounded.Close, contentDescription = "Clear $label", tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
-            }
+            if (value.isNotEmpty()) Icon(
+                Icons.Rounded.Close, contentDescription = "Clear $label", tint = colors.onSurfaceVariant,
+                modifier = Modifier.size(32.dp).clip(CircleShape).clickable { onChange("") }.padding(8.dp)
+            )
         }
-        if (error != null) Text(error, color = colors.error, fontSize = 12.sp)
+        if (error != null) Text(error, color = colors.error, fontSize = 11.sp)
     }
 }

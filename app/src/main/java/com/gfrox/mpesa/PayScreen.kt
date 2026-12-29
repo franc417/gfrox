@@ -11,7 +11,9 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -33,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -149,22 +152,21 @@ fun PayScreen(snap: Snapshot) {
             if (kind == PayKind.WITHDRAW) store = p.account else account = p.account
         } else Spacer(Modifier.height(12.dp))
 
-        // One slip to fill in, torn off at the bottom like the balance card.
         Column(
-            Modifier.fillMaxWidth().clip(ReceiptShape).background(colors.surfaceVariant)
-                .padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 28.dp)
+            Modifier.fillMaxWidth().border(1.dp, colors.outlineVariant, RoundedCornerShape(16.dp))
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             SlipField(numberLabel, number, { number = it }, hint, keyboard = KeyboardType.Phone, error = wrong)
             if (kind == PayKind.PAYBILL) {
-                Perforation(Modifier.padding(vertical = 10.dp))
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = colors.outlineVariant)
                 SlipField("Account number", account, { account = it }, "Your account there")
             }
             if (kind == PayKind.WITHDRAW) {
-                Perforation(Modifier.padding(vertical = 10.dp))
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = colors.outlineVariant)
                 SlipField("Store number", store, { store = it.filter(Char::isDigit).take(8) }, "Next to the agent number", keyboard = KeyboardType.Number)
             }
-            Perforation(Modifier.padding(vertical = 10.dp))
-            Text("Amount", fontSize = 13.sp, color = muted)
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = colors.outlineVariant)
+            Text("Amount", fontSize = 11.sp, color = muted)
             AmountField(amount) { amount = it }
             val quick = if (kind == PayKind.AIRTIME) listOf(20, 50, 100, 200, 500) else listOf(100, 200, 500, 1000, 2000)
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -172,10 +174,11 @@ fun PayScreen(snap: Snapshot) {
                     val on = amount == q.toString()
                     Text(
                         String.format(Locale.US, "%,d", q),
-                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (on) colors.primary else colors.background)
-                            .clickable { amount = q.toString() }.padding(vertical = 8.dp),
-                        color = if (on) colors.onPrimary else colors.onSurface, textAlign = TextAlign.Center,
-                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold, style = Tabular
+                        Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(if (on) colors.primary else Color.Transparent)
+                            .border(1.dp, if (on) colors.primary else colors.outlineVariant, RoundedCornerShape(9.dp))
+                            .clickable { amount = q.toString() }.padding(vertical = 6.dp),
+                        color = if (on) colors.onPrimary else muted, textAlign = TextAlign.Center,
+                        fontSize = 12.sp, fontWeight = FontWeight.Medium, style = Tabular
                     )
                 }
             }
@@ -197,40 +200,40 @@ fun PayScreen(snap: Snapshot) {
                 Payees.expect(ctx, kind, n, if (kind == PayKind.WITHDRAW) st else acc, a)
                 run(Dial.MENU, Goal(kind, n, acc, a.toString(), st), summaryOf(kind, n, acc, st, a), n)
             },
-            enabled = ready, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(56.dp)
+            enabled = ready, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(48.dp)
         ) {
             val words = if (value == null) verb else "$verb ${shillings(value)}" + (if (kind == PayKind.AIRTIME) " airtime" else "")
-            Text(words, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text(words, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
         }
 
         if (kind == PayKind.AIRTIME) {
-            FilledTonalButton(
+            OutlinedButton(
                 onClick = {
                     val n = target.orEmpty()
                     val whom = if (n.isEmpty()) "for your line" else "for ${spaced(n)}"
                     run("*544#", Goal(null, n, amount = amount), Summary("Safaricom offers", detail = whom, next = "Pick one when they appear."), n)
                 },
-                enabled = target != null, shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(56.dp)
-            ) { Text("See all offers", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+                enabled = target != null, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, colors.outlineVariant),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(48.dp)
+            ) { Text("See all offers", fontWeight = FontWeight.Medium, fontSize = 14.sp) }
             Text(
-                "Offers are bought for the number above, or your own line if it's empty.",
-                color = muted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                "Offers go to the number above, or your own line if it's empty.",
+                color = muted, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
             )
             if (!target.isNullOrEmpty() && value != null) TextButton(
                 onClick = { sharing = value to target },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Send from my airtime balance") }
+            ) { Text("Send from my airtime balance", fontSize = 13.sp) }
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(14.dp))
         Text(
-            "M-PESA's menus are filled in behind a cover, then Safaricom's own PIN prompt appears. The app never sees your PIN.",
-            color = muted, fontSize = 13.sp
+            "M-PESA's menus are filled in for you. Only Safaricom sees your PIN.",
+            color = muted, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
         )
         if (screens.isNotEmpty()) TextButton(onClick = {
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, screens)
             ctx.startActivity(Intent.createChooser(send, "Share M-PESA screens"))
-        }) { Text("Share what M-PESA showed last time") }
+        }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Share what M-PESA showed last time", fontSize = 12.sp, color = muted) }
         Spacer(Modifier.height(24.dp))
     }
 
@@ -283,14 +286,14 @@ fun PayScreen(snap: Snapshot) {
 @Composable
 private fun AmountField(value: String, onChange: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val style = TextStyle(fontSize = 40.sp, fontWeight = FontWeight.Bold, color = colors.onSurface, fontFeatureSettings = "tnum")
+    val style = TextStyle(fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface, fontFeatureSettings = "tnum")
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("KSh", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurfaceVariant, modifier = Modifier.padding(end = 10.dp))
+        Text("KSh", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp))
         BasicTextField(
             value = value, onValueChange = { onChange(it.filter(Char::isDigit).take(6)) }, singleLine = true, textStyle = style,
             cursorBrush = SolidColor(colors.onSurface),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             decorationBox = { inner ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (value.isEmpty()) Text("0", style = style.copy(color = colors.outline))
@@ -305,19 +308,19 @@ private fun AmountField(value: String, onChange: (String) -> Unit) {
 @Composable
 private fun Recent(payees: List<Payee>, onPick: (Payee) -> Unit) {
     Row(
-        Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)
+        Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         payees.forEach { p ->
             val short = if (p.name.isBlank()) "…${p.number.takeLast(4)}" else p.name.trim().substringBefore(' ')
             Column(
-                Modifier.width(68.dp).clip(RoundedCornerShape(14.dp)).clickable { onPick(p) }.padding(vertical = 4.dp),
+                Modifier.width(56.dp).clip(RoundedCornerShape(12.dp)).clickable { onPick(p) }.padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
-                    Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+                    Modifier.size(34.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center
-                ) { Text(p.name.firstOrNull { it.isLetter() }?.uppercase() ?: "#", fontWeight = FontWeight.Bold) }
-                Text(short, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                ) { Text(p.name.firstOrNull { it.isLetter() }?.uppercase() ?: "#", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                Text(short, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
             }
         }
     }
