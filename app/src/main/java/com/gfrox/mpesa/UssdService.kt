@@ -82,6 +82,13 @@ class UssdService : AccessibilityService() {
     private val read = Runnable { look() }
     private val stall = Runnable { stalled() }
     private val again = Runnable { dialAgain() }
+    private val sweeper = object : Runnable {
+        override fun run() {
+            if (Ussd.phase != Ussd.Phase.SWEEP) return
+            look()
+            main.postDelayed(this, SWEEP_EVERY)
+        }
+    }
 
     /** The floating or navigation-bar accessibility button, if you gave it to this app, opens the app. */
     private val button = object : AccessibilityButtonController.AccessibilityButtonCallback() {
@@ -111,6 +118,7 @@ class UssdService : AccessibilityService() {
         accessibilityButtonController.unregisterAccessibilityButtonCallback(button)
         instance = null
         main.removeCallbacks(again)
+        main.removeCallbacks(sweeper)
         close()
         Ussd.move(Ussd.Phase.IDLE)
         return super.onUnbind(intent)
@@ -198,7 +206,14 @@ class UssdService : AccessibilityService() {
         dialog?.dismiss()
         val paying = Ussd.request?.goal?.kind != null
         show(CoverState.Result(if (paying) "Not paid" else "That didn't work", message, problem = true, retry = true))
+        startSweep()
+    }
+
+    /** Watches for anything late from an abandoned session, without waiting for the phone to say it appeared. */
+    private fun startSweep() {
         Ussd.move(Ussd.Phase.SWEEP)
+        main.removeCallbacks(sweeper)
+        main.postDelayed(sweeper, SWEEP_EVERY)
     }
 
     /** After the PIN: bring M-PESA's closing message into the app. Questions are left alone. */
@@ -212,12 +227,12 @@ class UssdService : AccessibilityService() {
         // No "try again" here: the PIN went in, so a second attempt could pay twice.
         val message = if (problem) "${screen.text}\n\nCheck for an M-PESA message before paying again." else screen.text
         show(CoverState.Result(if (problem) "M-PESA reported a problem" else "M-PESA says", message, problem, retry = false))
-        Ussd.move(if (problem) Ussd.Phase.SWEEP else Ussd.Phase.IDLE)
+        if (problem) startSweep() else Ussd.move(Ussd.Phase.IDLE)
     }
 
     /** A menu or PIN box that turns up late from an abandoned attempt is cancelled, while you're in the app. */
     private fun sweep() {
-        if (!Repo.visible) return
+        if (cover == null && !Repo.visible) return   // gone elsewhere: that may be your own dialling
         val dialog = dialog() ?: return
         val screen = dialog.screen()
         if (screen.hasInput || (dialog.buttons == 1 && isProblem(screen.text))) dialog.dismiss()
@@ -252,7 +267,7 @@ class UssdService : AccessibilityService() {
         val walking = Ussd.phase == Ussd.Phase.WALKING
         if (walking) dialog()?.dismiss()
         close()
-        if (walking) Ussd.move(Ussd.Phase.SWEEP)
+        if (walking) startSweep()
         if (goHome) openApp(true)
     }
 
@@ -347,6 +362,7 @@ class UssdService : AccessibilityService() {
         private const val STEP_WAIT = 35_000L
         private const val AFTER_PIN_WAIT = 150_000L
         private const val SWEEP_WAIT = 60_000L
+        private const val SWEEP_EVERY = 1_000L
         private const val REDIAL_DELAY = 1_500L
         private val PHONE_APPS = setOf("com.android.phone")
         private val SEND_WORDS = setOf("send", "ok", "reply", "tuma", "jibu", "sawa")

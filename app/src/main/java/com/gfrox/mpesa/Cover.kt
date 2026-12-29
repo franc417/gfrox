@@ -116,8 +116,8 @@ private fun CoverScreen(summary: Summary, state: CoverState, actions: CoverActio
                         .padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 32.dp)
                 ) {
                     Text(summary.verb, color = muted, fontSize = 14.sp)
-                    if (summary.amount.isNotEmpty()) Text(summary.amount, style = Tabular, fontSize = 40.sp, fontWeight = FontWeight.Bold)
-                    if (summary.detail.isNotEmpty()) Text(summary.detail, style = Tabular, fontSize = 16.sp)
+                    if (summary.amount.isNotEmpty()) Text(summary.amount, style = Tabular, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
+                    if (summary.detail.isNotEmpty()) Text(summary.detail, style = Tabular, fontSize = 14.sp)
                     Perforation(Modifier.padding(vertical = 18.dp))
                     when (state) {
                         CoverState.Working -> {
@@ -145,8 +145,8 @@ private fun CoverScreen(summary: Summary, state: CoverState, actions: CoverActio
                                 tint = if (state.problem) LocalSignals.current.bad else LocalSignals.current.good,
                                 modifier = Modifier.size(40.dp)
                             )
-                            Text(state.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
-                            Text(state.message, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
+                            Text(state.title, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+                            Text(state.message, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
                         }
                     }
                 }
