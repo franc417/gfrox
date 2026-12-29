@@ -33,3 +33,6 @@ sub("app/src/main/AndroidManifest.xml", "</application>",
     '<activity android:name=".FakeUssdActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar" />\n    </application>')
 # never offered an update: the released build is newer than this test copy's run number
 sub("app/build.gradle.kts", 'versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()', 'versionCode = 100000')
+# the update check goes to a stand-in server on the test host, over plain http
+sub(src + "Updater.kt", '"https://github.com/franc417/gfrox/releases/download/latest/"', '"http://10.0.2.2:8000/"')
+sub("app/src/main/AndroidManifest.xml", "<application\n", '<application android:usesCleartextTraffic="true"\n')
