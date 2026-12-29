@@ -25,8 +25,11 @@ object Repo {
     private val flow = MutableStateFlow(Snapshot())
     val state: StateFlow<Snapshot> = flow
 
+    /** Screens of the app that are started. Counted: a new one starts before the old one stops. */
+    @Volatile var screens = 0
+
     /** True while the app is on screen; messages arriving otherwise are picked up on return. */
-    @Volatile var visible = false
+    val visible: Boolean get() = screens > 0
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()

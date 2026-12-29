@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        Repo.visible = true
+        Repo.screens++
         Repo.refresh(this)
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(online)
         // Back from allowing installs with an update waiting: carry straight on.
@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(online)
-        Repo.visible = false
+        Repo.screens--
         if (Updater.state.value is UpdateState.Ready) UpdateJob.soon(this)
         super.onStop()
     }
