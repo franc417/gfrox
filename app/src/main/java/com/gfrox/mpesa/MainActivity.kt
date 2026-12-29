@@ -2,7 +2,10 @@ package com.gfrox.mpesa
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -43,24 +46,56 @@ private val DESTINATIONS = listOf(
     Destination("Reports", Icons.Filled.Description, Icons.Outlined.Description)
 )
 
+/** Set when something outside the app, such as the cover's Home button, asks for the Home tab. */
+object Nav {
+    var home by mutableStateOf(false)
+}
+
 class MainActivity : ComponentActivity() {
+    /** While the app is open, a connection coming up is a reason to look for an update. */
+    private val online = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            runOnUiThread { Updater.checkIfDue(applicationContext) }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Notifier.ensureChannel(this)
         UpdateJob.schedule(this)
+        if (savedInstanceState == null) goHomeIfAsked(intent)
         setContent { App(this) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        goHomeIfAsked(intent)
+    }
+
+    private fun goHomeIfAsked(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_HOME, false) == true) Nav.home = true
     }
 
     override fun onStart() {
         super.onStart()
-        Repo.visible = true
+        Repo.screens++
         Repo.refresh(this)
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(online)
+        // Back from allowing installs with an update waiting: carry straight on.
+        if (Updater.state.value is UpdateState.Available && Updater.isAuto(this) && packageManager.canRequestPackageInstalls()) {
+            Updater.check(this)
+        }
     }
 
     override fun onStop() {
-        Repo.visible = false
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(online)
+        Repo.screens--
         if (Updater.state.value is UpdateState.Ready) UpdateJob.soon(this)
         super.onStop()
+    }
+
+    companion object {
+        const val EXTRA_HOME = "home"
     }
 }
 
@@ -110,6 +145,14 @@ private fun Shell(theme: Int, onTheme: () -> Unit) {
     LaunchedEffect(Unit) {
         askPermissions()
         Updater.check(ctx)
+    }
+    LaunchedEffect(Nav.home) {
+        if (Nav.home) {
+            tab = 0
+            inspect = null
+            showUpdate = false
+            Nav.home = false
+        }
     }
     // Only interrupt, once per launch, when an update needs a tap.
     LaunchedEffect(update) {
