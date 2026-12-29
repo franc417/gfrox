@@ -34,6 +34,7 @@ service() { adb shell settings put secure enabled_accessibility_services $APP/$A
 shot() { sleep ${2:-1}; adb exec-out screencap -p > shots/$1.png; }
 dump() { rm -f u.xml; adb shell rm -f /sdcard/u.xml; adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb pull /sdcard/u.xml u.xml >/dev/null 2>&1; }
 # Dumping pauses accessibility services: never during a payment, and give ours a moment to come back.
+clear() { adb logcat -b main,system -c; }   # keep the crash buffer for the whole run
 tap() {
   for try in 1 2 3; do
     dump
@@ -57,7 +58,7 @@ app() { adb shell am start -n $APP/.MainActivity >/dev/null; sleep 4; }
 fake() { adb shell settings put global fake_ussd $1; }
 # Pay tab, one button, the PIN, the closing message.
 pay() {
-  tap Pay bottom; adb logcat -c; tap "$1" mid
+  tap Pay bottom; clear; tap "$1" mid
   waitfor "ussd left to you" "$2" && { shot "$2-pin" 1; adb shell input text 1234; waitfor "state result" "$2" 30; }
 }
 done_() { flow "$1"; pick done; sleep 1; }
@@ -97,7 +98,7 @@ echo "settings entry opens: $(resumed)" >> shots/return.txt
 app
 
 # Send, step by step.
-tap Pay bottom; adb logcat -c; tap "Send KSh 500" mid
+tap Pay bottom; clear; tap "Send KSh 500" mid
 waitfor "state working" send 20; shot F1-working 0
 waitfor "ussd left to you" send && { shot F2-pin 1; adb shell input text 1234; waitfor "state result" send 30; shot F3-result 1; }
 done_ send; shot F4-home-after 2
@@ -107,7 +108,7 @@ fake resume; pay "Send KSh 500" resume; done_ resume; fake normal
 
 # Connection problem, the late menu that follows, then Try again.
 fake connection
-tap Pay bottom; adb logcat -c; tap "Send KSh 500" mid
+tap Pay bottom; clear; tap "Send KSh 500" mid
 waitfor "state result" connection; shot E1-connection 1
 waitfor "main=cancelled" late-menu 30; shot E2-late-menu-gone 1
 fake normal
@@ -117,19 +118,20 @@ done_ connection-then-retry
 
 # Go home from a failure.
 fake connection
-tap Pay bottom; adb logcat -c; tap "Send KSh 500" mid
-waitfor "state result" go-home; pick home; sleep 8; shot E4-went-home 1
+tap Pay bottom; clear; tap "Send KSh 500" mid
+waitfor "state result" go-home; pick home
+waitfor "main=cancelled" late-menu-after-home 15; sleep 2; shot E4-went-home 1
 flow go-home; fake normal
 
 # The network never answers.
 fake hang
-tap Pay bottom; adb logcat -c; tap "Send KSh 500" mid
+tap Pay bottom; clear; tap "Send KSh 500" mid
 waitfor "state result" hang 60; shot E5-timeout 1; pick home
 flow hang; fake normal; sleep 8
 
 # Till, with the Fuliza question left to you.
 tap Pay bottom; tap Till; field "Buy Goods till" 5123456; tap "100" mid
-adb logcat -c; tap "Pay KSh 100" mid
+clear; tap "Pay KSh 100" mid
 waitfor "state choose" till && { shot T1-fuliza 1; pick opt-1; }
 waitfor "ussd left to you" till && { adb shell input text 1234; waitfor "state result" till 30; }
 done_ till
@@ -149,13 +151,13 @@ tap Pay bottom; field "Empty for your line" 0733000000
 pay "Buy KSh 50 airtime" airtime-other; done_ airtime-other
 
 # Offers for the typed number: the app finds "Buy for Other Number" behind More.
-tap Pay bottom; adb logcat -c; tap "See all offers" mid
+tap Pay bottom; clear; tap "See all offers" mid
 waitfor "state choose Data Bundles" offers-other && { shot O1-offers 1; pick opt-2; }
 waitfor "state choose Pay with" offers-other 30 && { shot O2-pay-with 1; pick opt-1; }
 waitfor "ussd left to you" offers-other 30 && { adb shell input text 1234; waitfor "state result" offers-other 30; }
 done_ offers-other
 # Offers for your own line.
-tap Pay bottom; tap "Clear Phone number"; kb; adb logcat -c; tap "See all offers" mid
+tap Pay bottom; tap "Clear Phone number"; kb; clear; tap "See all offers" mid
 waitfor "state choose Safaricom" offers-own && { shot O3-offers-own 1; pick cancel; }
 flow offers-own
 
@@ -163,13 +165,13 @@ tap Pay bottom; field "Empty for your line" 0733000000; tap "Send from my airtim
 
 # Dark theme.
 adb shell cmd uimode night yes; sleep 3; app; tap Pay bottom; shot P7-dark 1
-adb logcat -c; tap "See all offers" mid
+clear; tap "See all offers" mid
 waitfor "state choose Data Bundles" dark && { shot O4-offers-dark 1; pick cancel; }
 adb shell cmd uimode night no; sleep 3
 
 app; tap Reports bottom; tap "7 days"; shot C1-reports 2
 tap Custom; shot C2-custom 1; tap "7 days"
-tap "MAMA MBOGA SHOP"; shot C3-detail 2; adb shell input keyevent BACK; sleep 1
+tap "KPLC PREPAID"; shot C3-detail 2; adb shell input keyevent BACK; sleep 1
 tap Share; shot C4-share 5; adb shell input keyevent BACK; sleep 1
 app; tap Home bottom; shot H4-home 2
 adb shell input swipe 500 1800 500 500; shot H5-home-scrolled 2

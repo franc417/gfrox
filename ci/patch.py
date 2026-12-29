@@ -24,6 +24,8 @@ sub(cover, 'TextButton(onClick = actions.home, modifier = Modifier.fillMaxWidth(
     'TextButton(onClick = actions.home, modifier = Modifier.fillMaxWidth().then(spot("home")))')
 sub(cover, 'Button(onClick = actions.home, modifier = wide)', 'Button(onClick = actions.home, modifier = wide.then(spot("done")))')
 sub(cover, 'TextButton(onClick = actions.cancel) { Text("Cancel") }', 'TextButton(onClick = actions.cancel, modifier = spot("cancel")) { Text("Cancel") }')
+sub(svc, 'if (cover == null && !Repo.visible) return',
+    'Log.i("cover", "sweep visible=" + Repo.visible + " covered=" + (cover != null) + " dialog=" + (dialog() != null)); if (cover == null && !Repo.visible) return')
 shutil.copy("ci/FakeUssdActivity.kt", src)
 shutil.copy("ci/Spot.kt", src)
 sub("app/src/main/res/xml/ussd_service.xml", 'packageNames="com.android.phone"', 'packageNames="com.android.phone,com.gfrox.mpesa"')

@@ -37,10 +37,11 @@ class FakeUssdActivity : Activity() {
     private fun later(screen: String, after: Long = 900) {
         val running = dialog().setMessage("USSD code running…").show()
         if (screen == "hang") {   // the network never answers; give up long after the app should have
-            main.postDelayed({ running.dismiss(); finish() }, 45_000)
+            main.postDelayed({ if (!isDestroyed) { running.dismiss(); finish() } }, 45_000)
             return
         }
-        main.postDelayed({ running.dismiss(); show(screen) }, after)
+        // Going home can close this stand-in while it still has a screen on the way.
+        main.postDelayed({ if (!isDestroyed && !isFinishing) { running.dismiss(); show(screen) } }, after)
     }
 
     private fun show(screen: String) {
