@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -11,22 +12,30 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
@@ -57,11 +66,12 @@ fun HomeScreen(snap: Snapshot, onOpen: (Tx) -> Unit, onAllowSms: () -> Unit) {
         return
     }
 
-    val trusted = remember(snap) { snap.txs.filter { it.trust != Trust.FLAGGED } }
-    val balance = trusted.firstOrNull { it.balance != null && !it.business }
-    val business = trusted.firstOrNull { it.balance != null && it.business }
+    val now = remember(snap) { wallet(snap.txs, snap.fuliza) }
+    val business = remember(snap) { snap.txs.firstOrNull { it.trust != Trust.FLAGGED && it.balance != null && it.business } }
     val startOfDay = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    val today = remember(snap, startOfDay) { snap.txs.filter { it.txTime >= startOfDay && it.counts } }
+    val today = remember(snap, startOfDay) { totals(snap.txs, snap.fuliza, startOfDay) }
+    val prefs = remember { ctx.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE) }
+    var hidden by remember { mutableStateOf(prefs.getBoolean("hideBalance", false)) }
     var showSuspicious by remember { mutableStateOf(false) }
     val suspicious = remember(snap) {
         val since = System.currentTimeMillis() - 60L * 86_400_000L
@@ -77,18 +87,19 @@ fun HomeScreen(snap: Snapshot, onOpen: (Tx) -> Unit, onAllowSms: () -> Unit) {
             else Spacer(Modifier.height(2.dp))
         }
         item {
-            BalanceCard(
-                balance,
-                today.filter { it.kind == Kind.RECEIVED }.sumOf { it.amount },
-                today.filter { it.kind == Kind.SENT }.sumOf { it.amount },
-                snap.fuliza
-            )
+            BalanceCard(now, today.first, today.second, hidden) {
+                hidden = !hidden
+                prefs.edit().putBoolean("hideBalance", hidden).apply()
+            }
         }
-        if (balance?.trust == Trust.CHECK) item {
+        if (now.from?.trust == Trust.CHECK) item {
             Notice(Icons.Rounded.WarningAmber, signals.warn, "This balance comes from a message that doesn't add up. Check it in *334# before relying on it.")
         }
         business?.balance?.let {
-            item { Text("Business (Pochi) balance: KSh ${fmtMoney(it)}", fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
+            item {
+                val figure = if (hidden) "••••" else fmtMoney(it)
+                Text("Business (Pochi) balance: KSh $figure", fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+            }
         }
         if (suspicious.isNotEmpty()) item {
             val n = suspicious.size
@@ -138,7 +149,7 @@ fun HomeScreen(snap: Snapshot, onOpen: (Tx) -> Unit, onAllowSms: () -> Unit) {
 }
 
 @Composable
-private fun BalanceCard(t: Tx?, moneyIn: Double, moneyOut: Double, fuliza: Fuliza?) {
+private fun BalanceCard(w: Wallet, moneyIn: Double, moneyOut: Double, hidden: Boolean, onHide: () -> Unit) {
     // The card is the inverse of the page: black on light, white on dark.
     val paper = MaterialTheme.colorScheme.onBackground
     val ink = MaterialTheme.colorScheme.background
@@ -146,30 +157,52 @@ private fun BalanceCard(t: Tx?, moneyIn: Double, moneyOut: Double, fuliza: Fuliz
     val faded = ink.copy(alpha = 0.64f)
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(ReceiptShape).background(paper)
-            .padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 26.dp)
+            .padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 26.dp)
     ) {
-        Text("M-PESA balance", color = faded, fontSize = 14.sp)
-        Text(t?.balance?.let { "KSh ${fmtMoney(it)}" } ?: "KSh —", color = ink, fontSize = 36.sp, fontWeight = FontWeight.Bold, style = Tabular)
-        Text(t?.let { "As of ${dayOf(it.txTime)}, ${clockOf(it.txTime)}" } ?: "No balance in your messages yet", color = faded, fontSize = 13.sp)
-        val left = t?.balance
-        if (left != null && left < 0.005 && fuliza != null) {   // at zero, what you can still spend is Fuliza
-            fuliza.available?.let {
-                Text("Fuliza available: KSh ${fmtMoney(it)}", color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, style = Tabular, modifier = Modifier.padding(top = 10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("M-PESA balance", color = faded, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Icon(
+                if (hidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                contentDescription = if (hidden) "Show balance" else "Hide balance", tint = faded,
+                modifier = Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onHide).padding(8.dp)
+            )
+        }
+        Figure(w.balance?.let { "KSh ${fmtMoney(it)}" } ?: "KSh —", hidden, ink, 36.sp, FontWeight.Bold)
+        Text(w.from?.let { "As of ${dayOf(it.txTime)}, ${clockOf(it.txTime)}" } ?: "No balance in your messages yet", color = faded, fontSize = 13.sp)
+        if (w.took > 0) Figure("After Fuliza took KSh ${fmtMoney(w.took)}", hidden, faded, 13.sp)
+        val left = w.balance
+        if (left != null && left < 0.005) {   // at zero, what you can still spend is Fuliza
+            w.available?.let {
+                Figure("Fuliza available: KSh ${fmtMoney(it)}", hidden, ink, 18.sp, FontWeight.SemiBold, Modifier.padding(top = 10.dp))
             }
-            fuliza.owed?.takeIf { it > 0 }?.let { Text("You owe Fuliza KSh ${fmtMoney(it)}", color = faded, fontSize = 13.sp) }
+            w.owed?.takeIf { it > 0 }?.let { Figure("You owe Fuliza KSh ${fmtMoney(it)}", hidden, faded, 13.sp) }
         }
         Perforation(Modifier.padding(vertical = 16.dp), ink.copy(alpha = 0.35f))
         Row {
             Column(Modifier.weight(1f)) {
                 Text("In today", color = faded, fontSize = 13.sp)
-                Text("+${fmtMoney(moneyIn)}", color = signals.good, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, style = Tabular)
+                Figure("+${fmtMoney(moneyIn)}", hidden, signals.good, 18.sp, FontWeight.SemiBold)
             }
             Column(Modifier.weight(1f)) {
                 Text("Out today", color = faded, fontSize = 13.sp)
-                Text("−${fmtMoney(moneyOut)}", color = ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, style = Tabular)
+                Figure("−${fmtMoney(moneyOut)}", hidden, ink, 18.sp, FontWeight.SemiBold)
             }
         }
     }
+}
+
+/** A figure on the card, blurred when hidden; before Android 12, which can't blur, dots instead. */
+@Composable
+private fun Figure(
+    text: String, hidden: Boolean, color: Color, size: TextUnit, weight: FontWeight = FontWeight.Normal, modifier: Modifier = Modifier
+) {
+    val canBlur = Build.VERSION.SDK_INT >= 31
+    val veil = if (!hidden) Modifier else Modifier.clearAndSetSemantics { contentDescription = "Hidden" }
+        .then(if (canBlur) Modifier.blur(maxOf(size.value / 2, 8f).dp, BlurredEdgeTreatment.Unbounded) else Modifier)
+    Text(
+        if (hidden && !canBlur) "KSh ••••" else text, modifier = modifier.then(veil),
+        color = color, fontSize = size, fontWeight = weight, style = Tabular
+    )
 }
 
 @Composable

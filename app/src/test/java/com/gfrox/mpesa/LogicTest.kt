@@ -202,7 +202,7 @@ class LogicTest {
                     "Your available Fuliza M-PESA limit is Ksh 1,000.00. M-PESA balance is Ksh0.00.",
                 "B Confirmed. Fuliza M-PESA amount is Ksh 150.00. Access Fee charged Ksh 1.50. " +
                     "Total Fuliza M-PESA outstanding amount is Ksh151.50 due on 25/01/27."
-            )
+            ).mapIndexed { i, m -> i.toLong() to m }
         )!!
         assertEquals(848.5, status.available!!, 0.001)
         assertEquals(151.5, status.owed!!, 0.001)

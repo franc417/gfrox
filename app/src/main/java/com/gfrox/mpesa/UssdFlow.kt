@@ -292,7 +292,9 @@ class UssdSession(val goal: Goal) {
             field == "store" && goal.kind == PayKind.WITHDRAW ->
                 Step.Problem("M-PESA asked for the agent's store number. Add it and try again.")
             field == "number" && goal.number.isBlank() -> Step.Problem("M-PESA asked for a phone number. Type it in and try again.")
-            field == "amount" && goal.amount.isBlank() -> Step.Problem("M-PESA asked for an amount. Type it in and try again.")
+            // Offers have no amount box: that question is answered in Safaricom's own prompt.
+            field == "amount" && goal.amount.isBlank() && goal.kind != null ->
+                Step.Problem("M-PESA asked for an amount. Type it in and try again.")
             goal.kind == null && (!goal.forOther || forOtherGiven) -> Step.Yours
             else -> Step.Problem("M-PESA asked something the app can't answer: “$asked”")
         }

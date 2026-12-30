@@ -17,6 +17,7 @@ object Verifier {
         "hitmedland", "faketext", "fakesms", "fake.sms", "fakemessage", "smseditor", "sms.editor", "editsms", "prankmessage"
     )
     private const val MIN = 60_000L
+    private const val PAIR = 10 * MIN   // a repayment's text arrives within minutes of the money it takes
 
     /** Ordinary SMS apps. A phone that switched between them is not suspicious. */
     private val SMS_APPS = setOf(
@@ -74,7 +75,8 @@ object Verifier {
             if (cl.isNotEmpty() && KNOWN_FORGERS.any { it in cl }) hard += "Written into the inbox by '${t.creator}', a fake-SMS app"
             if (!witnessed && !repayment && t.code in liveCodes) hard += "Code ${t.code} was received live with different text"
             if (t.receivedTime > now + 5 * MIN) hard += "Dated in the future"
-            if (t.code in trail.skipped) hard += "The balances before and after this message add up without it"
+            val step = trail.keyOf(t)
+            if (step in trail.skipped) hard += "The balances before and after this message add up without it"
 
             if (fromInbox) {
                 if (expectSent && t.dateSent <= 0) soft += "No network timestamp; real messages on this phone have one"
@@ -99,7 +101,7 @@ object Verifier {
             if (witnessed) good += "Received live by this phone"
             val money = when {
                 !isGenuine(t.sender) -> null
-                t.code == trail.unexplained ->
+                step == trail.unexplained ->
                     "Balance doesn't follow from the message before it. Check your M-PESA balance before relying on this."
                 t.balance == null && (t.type == TxType.RECEIVED || t.type == TxType.DEPOSIT) ->
                     "States no balance, which real M-PESA receipts do"
@@ -121,7 +123,11 @@ object Verifier {
                 witnessed = witnessed,
                 note = (hard + warnings).joinToString("; "),
                 reasons = hard.map { "✗ $it" } + warnings.map { "⚠ $it" } + good.map { "✓ $it" },
-                position = trail.position[t.code] ?: -1
+                position = trail.position[step] ?: -1,
+                wallet = trail.links[step]?.after,
+                fulizaTook = trail.links[step]?.took ?: 0.0,
+                // A repayment happens with the money it takes from; its own text carries no time.
+                txTime = trail.joinedAt[t.code + ":" + t.hash] ?: t.txTime
             )
         }
         return applyReversals(scored)
@@ -142,10 +148,15 @@ object Verifier {
         }
     }
 
-    /** One step of the wallet: what a code's messages did to it ([delta], null if unreadable) and what was left. */
-    private class Link(val code: String, val delta: Double?, val after: Double, val time: Long, val received: Long, val row: Long)
+    /** One step of the wallet: the money moved ([delta], null if unreadable), what was left, and Fuliza's share. */
+    private class Link(
+        val code: String, val delta: Double?, val after: Double, val took: Double, val time: Long, val received: Long, val row: Long
+    )
 
-    private class Trail(val skipped: Set<String>, val unexplained: String?, val position: Map<String, Int>)
+    private class Trail(
+        val skipped: Set<String>, val unexplained: String?, val position: Map<String, Int>, val links: Map<String, Link>,
+        val keyOf: (Tx) -> String, val joinedAt: Map<String, Long>
+    )
 
     private fun effect(t: Tx): Double? = when {
         t.type == TxType.UNKNOWN -> null
@@ -153,13 +164,20 @@ object Verifier {
         else -> -(t.amount + t.fee)
     }
 
-    /** [txs] share a code. A payment and the Fuliza taken out of it are one step, ending on the balance left after. */
-    private fun link(txs: List<Tx>): Link {
+    /** Money and the Fuliza repaid out of it are one step, ending on what is actually left in the wallet. */
+    private fun link(key: String, txs: List<Tx>): Link {
         val main = txs.firstOrNull { it.type != TxType.FULIZA }
         val repayment = txs.firstOrNull { it.type == TxType.FULIZA }
         val first = main ?: txs.first()
-        val delta = if (main != null && repayment != null) effect(main)?.let { it + (effect(repayment) ?: 0.0) } else effect(first)
-        return Link(first.code, delta, (repayment ?: first).balance ?: 0.0, first.txTime, first.receivedTime, first.rowId)
+        if (main == null || repayment == null) {
+            val took = if (main == null) first.amount else 0.0
+            return Link(key, effect(first), first.balance ?: 0.0, took, first.txTime, first.receivedTime, first.rowId)
+        }
+        // The money-in message states the balance before Fuliza takes its share; the repayment states it after.
+        val stated = main.balance ?: 0.0
+        val after = repayment.balance ?: if (stated < main.amount) stated else maxOf(0.0, stated - repayment.amount)
+        val delta = effect(main)?.let { it + (effect(repayment) ?: 0.0) }
+        return Link(key, delta, after, repayment.amount, main.txTime, main.receivedTime, main.rowId)
     }
 
     private fun fits(a: Link, b: Link): Boolean {
@@ -210,9 +228,19 @@ object Verifier {
 
     /** Codes the balance trail skips over, the newest code if its balance does not follow, and the trail's order. */
     private fun balanceTrail(list: List<Tx>): Trail {
-        val links = list.filter { it.balance != null && !it.business && isGenuine(it.sender) }
+        val own = list.filter { !it.business && isGenuine(it.sender) }
+        val moneyIn = own.filter { it.kind == Kind.RECEIVED && it.type != TxType.FULIZA && it.balance != null }
+        // A repayment belongs to the money it was taken from: the same code, else the money in nearest to it.
+        val joined = HashMap<String, Tx>()
+        for (r in own) if (r.type == TxType.FULIZA) {
+            val from = moneyIn.firstOrNull { it.code == r.code }
+                ?: moneyIn.filter { abs(it.receivedTime - r.receivedTime) <= PAIR }.minByOrNull { abs(it.receivedTime - r.receivedTime) }
+            if (from != null) joined[r.code + ":" + r.hash] = from
+        }
+        val keyOf = { t: Tx -> if (t.type == TxType.FULIZA) joined[t.code + ":" + t.hash]?.code ?: t.code else t.code }
+        val links = own.filter { it.balance != null || (it.type == TxType.FULIZA && (it.code + ":" + it.hash) in joined) }
             .sortedWith(compareBy<Tx>({ it.txTime }, { it.receivedTime }, { it.rowId }))
-            .groupBy { it.code }.values.map { link(it) }
+            .groupBy(keyOf).map { (key, txs) -> link(key, txs) }
             .sortedWith(compareBy<Link>({ it.time }, { it.received }, { it.row }))
         val chain = inBalanceOrder(links)
         val skipped = HashSet<String>()
@@ -223,7 +251,10 @@ object Verifier {
         val newest = chain.lastOrNull()
         val before = chain.dropLast(1).lastOrNull { it.code !in skipped }
         val unexplained = newest?.takeIf { before != null && !fits(before, it) }?.code
-        return Trail(skipped, unexplained, chain.withIndex().associate { (i, l) -> l.code to i })
+        return Trail(
+            skipped, unexplained, chain.withIndex().associate { (i, l) -> l.code to i }, chain.associateBy { it.code },
+            keyOf, joined.mapValues { it.value.txTime }
+        )
     }
 
     /** Rows whose date is older than rows saved before them: the footprint of a back-dated insert. */

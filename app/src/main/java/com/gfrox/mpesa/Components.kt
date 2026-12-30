@@ -97,7 +97,7 @@ fun TxRow(t: Tx, showDay: Boolean, onClick: () -> Unit) {
         Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End) {
             if (unread) Text(
-                "Bal. ${t.balance?.let { fmtMoney(it) } ?: "—"}", style = Tabular, fontSize = 13.sp, color = colors.onSurfaceVariant
+                "Bal. ${(t.wallet ?: t.balance)?.let { fmtMoney(it) } ?: "—"}", style = Tabular, fontSize = 13.sp, color = colors.onSurfaceVariant
             ) else Text(
                 signed(t), style = Tabular, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
                 color = when {
@@ -144,7 +144,7 @@ fun TxSheet(t: Tx, onDismiss: () -> Unit) {
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 24.dp)) {
-            val headline = if (t.type == TxType.UNKNOWN) "Balance KSh ${fmtMoney(t.balance ?: 0.0)}" else "KSh ${signed(t)}"
+            val headline = if (t.type == TxType.UNKNOWN) "Balance KSh ${fmtMoney(t.wallet ?: t.balance ?: 0.0)}" else "KSh ${signed(t)}"
             Text(headline, style = Tabular, fontSize = 32.sp, fontWeight = FontWeight.Bold)
             Text(t.name.ifBlank { t.type.label }, fontSize = 17.sp)
             val number = if (t.account.isNotEmpty()) "account ${t.account}" else t.number
@@ -165,7 +165,8 @@ fun TxSheet(t: Tx, onDismiss: () -> Unit) {
             listOf(
                 "Code" to t.code,
                 "Transaction cost" to fmtMoney(t.fee),
-                "Balance after" to (t.balance?.let { fmtMoney(it) } ?: "Not stated"),
+                // With Fuliza's share taken off, which the money-in text itself doesn't do.
+                "Balance after" to ((t.wallet ?: t.balance)?.let { fmtMoney(it) + if (t.fulizaTook > 0) " (after Fuliza)" else "" } ?: "Not stated"),
                 "Sender" to t.sender,
                 "Time in message" to ts(t.txTime),
                 "Received on phone" to ts(t.receivedTime),
