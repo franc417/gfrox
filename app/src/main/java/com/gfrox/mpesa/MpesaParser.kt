@@ -43,7 +43,9 @@ data class Tx(
     val business: Boolean = false,   // the balance is the business (Pochi) wallet, not M-PESA
     val reverses: String = "",       // for a reversal: the code it undoes
     val reversed: Boolean = false,
-    val position: Int = -1           // place in the balance trail, to order messages that share a minute
+    val position: Int = -1,          // place in the balance trail, to order messages that share a minute
+    val wallet: Double? = null,      // M-PESA balance once this message and any Fuliza repayment from it applied
+    val fulizaTook: Double = 0.0     // what Fuliza took out of this money
 ) {
     val hash: String by lazy { Hash.of(body) }
 

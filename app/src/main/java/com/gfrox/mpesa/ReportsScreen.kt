@@ -78,8 +78,10 @@ fun ReportsScreen(snap: Snapshot, onOpen: (Tx) -> Unit) {
         val end = to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         snap.txs.filter { it.txTime >= start && it.txTime < end }
     }
-    val moneyIn = list.filter { it.kind == Kind.RECEIVED && it.counts }.sumOf { it.amount }
-    val moneyOut = list.filter { it.kind == Kind.SENT && it.counts }.sumOf { it.amount }
+    val zone = ZoneId.systemDefault()
+    val (moneyIn, moneyOut) = totals(
+        list, snap.fuliza, from.atStartOfDay(zone).toInstant().toEpochMilli(), to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    )
     val flagged = if (side == 0) list.filter { it.trust == Trust.FLAGGED } else emptyList()
     val days = remember(list, side) {
         val wanted = if (side == 1) Kind.RECEIVED else Kind.SENT
@@ -98,7 +100,7 @@ fun ReportsScreen(snap: Snapshot, onOpen: (Tx) -> Unit) {
     fun makePdf(then: (File) -> Unit) {
         busy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { PdfExporter.export(ctx, list.sortedWith(Verifier.NEWEST_FIRST).reversed(), from, to) } }
+            val result = withContext(Dispatchers.IO) { runCatching { PdfExporter.export(ctx, list.sortedWith(Verifier.NEWEST_FIRST).reversed(), from, to, snap.fuliza) } }
             busy = false
             result.onSuccess(then).onFailure { toast(ctx, "Could not create the PDF") }
         }

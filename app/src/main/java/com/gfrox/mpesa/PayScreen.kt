@@ -11,7 +11,6 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,7 +34,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -101,7 +99,6 @@ fun PayScreen(snap: Snapshot) {
     val suggestions = remember(kind, snap, resumes) { Payees.suggestions(ctx, kind, snap.txs) }
 
     var askService by remember { mutableStateOf<Pair<String, String>?>(null) }   // code to dial by hand, number to copy
-    var sharing by remember { mutableStateOf<Pair<Int, String>?>(null) }          // airtime share waiting for a yes
     var waiting by remember { mutableStateOf<(() -> Unit)?>(null) }
     val callPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) waiting?.invoke()
@@ -125,7 +122,7 @@ fun PayScreen(snap: Snapshot) {
     }
     val value = amount.toIntOrNull()?.takeIf { it > 0 }
     val storeNumber = Dial.shortcode(store)
-    val ready = target != null && value != null && (kind != PayKind.PAYBILL || account.isNotBlank()) &&
+    val ready = target != null && (kind == PayKind.AIRTIME || value != null) && (kind != PayKind.PAYBILL || account.isNotBlank()) &&
         (kind != PayKind.WITHDRAW || storeNumber != null)
     val wrong = when {
         target != null -> null
@@ -137,7 +134,7 @@ fun PayScreen(snap: Snapshot) {
         PayKind.SEND -> "Phone number" to "07XX XXX XXX"
         PayKind.TILL -> "Till number" to "Buy Goods till"
         PayKind.PAYBILL -> "Paybill number" to "Business number"
-        PayKind.AIRTIME -> "Phone number" to "Empty for your line"
+        PayKind.AIRTIME -> "Phone number" to "Leave empty for your line"
         PayKind.WITHDRAW -> "Agent number" to "From the agent"
     }
 
@@ -165,22 +162,10 @@ fun PayScreen(snap: Snapshot) {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = colors.outlineVariant)
                 SlipField("Store number", store, { store = it.filter(Char::isDigit).take(8) }, "Next to the agent number", keyboard = KeyboardType.Number)
             }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = colors.outlineVariant)
-            Text("Amount", fontSize = 11.sp, color = muted)
-            AmountField(amount) { amount = it }
-            val quick = if (kind == PayKind.AIRTIME) listOf(20, 50, 100, 200, 500) else listOf(100, 200, 500, 1000, 2000)
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                quick.forEach { q ->
-                    val on = amount == q.toString()
-                    Text(
-                        String.format(Locale.US, "%,d", q),
-                        Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(if (on) colors.primary else Color.Transparent)
-                            .border(1.dp, if (on) colors.primary else colors.outlineVariant, RoundedCornerShape(9.dp))
-                            .clickable { amount = q.toString() }.padding(vertical = 6.dp),
-                        color = if (on) colors.onPrimary else muted, textAlign = TextAlign.Center,
-                        fontSize = 12.sp, fontWeight = FontWeight.Medium, style = Tabular
-                    )
-                }
+            if (kind != PayKind.AIRTIME) {
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = colors.outlineVariant)
+                Text("Amount", fontSize = 11.sp, color = muted)
+                AmountField(amount) { amount = it }
             }
         }
 
@@ -188,12 +173,17 @@ fun PayScreen(snap: Snapshot) {
         val verb = when (kind) {
             PayKind.SEND -> "Send"
             PayKind.TILL, PayKind.PAYBILL -> "Pay"
-            PayKind.AIRTIME -> "Buy"
+            PayKind.AIRTIME -> "See all offers"
             PayKind.WITHDRAW -> "Withdraw"
         }
         Button(
             onClick = {
                 val n = target.orEmpty()
+                if (kind == PayKind.AIRTIME) {
+                    val whom = if (n.isEmpty()) "for your line" else "for ${spaced(n)}"
+                    run("*544#", Goal(null, n), Summary("Safaricom offers", detail = whom, next = "Pick one when they appear."), n)
+                    return@Button
+                }
                 val a = value ?: return@Button
                 val acc = account.trim()
                 val st = storeNumber.orEmpty()
@@ -202,29 +192,13 @@ fun PayScreen(snap: Snapshot) {
             },
             enabled = ready, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(48.dp)
         ) {
-            val words = if (value == null) verb else "$verb ${shillings(value)}" + (if (kind == PayKind.AIRTIME) " airtime" else "")
+            val words = if (kind == PayKind.AIRTIME || value == null) verb else "$verb ${shillings(value)}"
             Text(words, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
         }
-
-        if (kind == PayKind.AIRTIME) {
-            OutlinedButton(
-                onClick = {
-                    val n = target.orEmpty()
-                    val whom = if (n.isEmpty()) "for your line" else "for ${spaced(n)}"
-                    run("*544#", Goal(null, n, amount = amount), Summary("Safaricom offers", detail = whom, next = "Pick one when they appear."), n)
-                },
-                enabled = target != null, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, colors.outlineVariant),
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(48.dp)
-            ) { Text("See all offers", fontWeight = FontWeight.Medium, fontSize = 14.sp) }
-            Text(
-                "Offers go to the number above, or your own line if it's empty.",
-                color = muted, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
-            )
-            if (!target.isNullOrEmpty() && value != null) TextButton(
-                onClick = { sharing = value to target },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Send from my airtime balance", fontSize = 13.sp) }
-        }
+        if (kind == PayKind.AIRTIME) Text(
+            "Offers go to the number above, or your own line if it's empty.",
+            color = muted, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+        )
         Spacer(Modifier.height(14.dp))
         Text(
             "M-PESA's menus are filled in for you. Only Safaricom sees your PIN.",
@@ -235,22 +209,6 @@ fun PayScreen(snap: Snapshot) {
             ctx.startActivity(Intent.createChooser(send, "Share M-PESA screens"))
         }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Share what M-PESA showed last time", fontSize = 12.sp, color = muted) }
         Spacer(Modifier.height(24.dp))
-    }
-
-    sharing?.let { (shillingsValue, to) ->
-        AlertDialog(
-            onDismissRequest = { sharing = null },
-            title = { Text("Send airtime?") },
-            text = { Text("${shillings(shillingsValue)} leaves your airtime balance for ${spaced(to)}. M-PESA may not ask for a PIN.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    sharing = null
-                    val summary = Summary("Sharing airtime", shillings(shillingsValue), "to ${spaced(to)}")
-                    run(Dial.sambaza(shillingsValue, to), Goal(null), summary, to)
-                }) { Text("Send airtime") }
-            },
-            dismissButton = { TextButton(onClick = { sharing = null }) { Text("Cancel") } }
-        )
     }
 
     askService?.let { (code, copy) ->

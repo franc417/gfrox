@@ -192,6 +192,10 @@ class UssdTest {
         assertTrue(s.message("Your bundle is active.") is Step.Done)
     }
 
+    @Test fun offersAskingForAnAmountAreLeftToYou() {
+        assertEquals(Step.Yours, UssdSession(Goal(null)).reply("Enter amount"))
+    }
+
     @Test fun followsSwahiliMenus() {
         val s = send("500")
         assertEquals("1", typed(s.reply("1 Tuma Pesa\n2 Toa Pesa\n3 Lipa na M-PESA\n7 Akaunti yangu")))

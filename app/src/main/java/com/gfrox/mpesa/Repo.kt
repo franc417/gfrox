@@ -120,7 +120,7 @@ object Repo {
         val fuliza = fulizaStatus(
             (rows.filter { Verifier.isGenuine(it.address) && it.body.contains("fuliza", true) }.map { it.date to it.body } +
                 witnesses.filter { Verifier.isGenuine(it.sender) && it.body.contains("fuliza", true) }.map { it.local to it.body })
-                .distinctBy { Hash.of(it.second) }.sortedBy { it.first }.map { it.second }
+                .distinctBy { Hash.of(it.second) }.sortedBy { it.first }
         )
         flow.value = Snapshot(verified.sortedWith(Verifier.NEWEST_FIRST), loading, fuliza = fuliza)
         Log.i("gfrox", "${verified.size} messages ready ${SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()} ms after start")

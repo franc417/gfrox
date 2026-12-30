@@ -8,6 +8,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 
@@ -89,7 +90,7 @@ object PdfExporter {
         fmt.format(Date(t.txTime)), fmt.format(Date(t.receivedTime)), status(t)
     )
 
-    fun export(ctx: Context, txs: List<Tx>, from: LocalDate, to: LocalDate): File {
+    fun export(ctx: Context, txs: List<Tx>, from: LocalDate, to: LocalDate, fuliza: Fuliza?): File {
         val dir = File(ctx.cacheDir, "reports").apply { mkdirs() }
         val file = File(dir, "mpesa_report_${from}_to_${to}.pdf")
         val doc = PdfDocument()
@@ -103,8 +104,10 @@ object PdfExporter {
         w.line("Status: Live-verified = seen arriving on this phone.  Verified = no anomalies.  Check = one warning sign.  FLAGGED = likely fake. Flagged, reversed and savings transfers are not counted in totals.", w.text, 18f)
 
         w.line("Summary", w.heading, 16f)
-        val moneyIn = good.filter { it.kind == Kind.RECEIVED && it.counts }.sumOf { it.amount }
-        val moneyOut = good.filter { it.kind == Kind.SENT && it.counts }.sumOf { it.amount }
+        val zone = ZoneId.systemDefault()
+        val (moneyIn, moneyOut) = totals(
+            good, fuliza, from.atStartOfDay(zone).toInstant().toEpochMilli(), to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        )
         val fees = good.filter { it.counts }.sumOf { it.fee }
         w.line("Money in KES ${money(moneyIn)}     Money out KES ${money(moneyOut)}     Transaction costs KES ${money(fees)}", w.bold, 14f)
         for (k in listOf(Kind.RECEIVED, Kind.SENT)) {
