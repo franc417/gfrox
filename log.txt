@@ -1,0 +1,17 @@
+--------- beginning of main
+12-31 22:34:34.059 I/fakeussd( 4393): dialled=*544# scenario=normal
+12-31 22:34:34.836 I/cover   ( 4393): state working
+12-31 22:34:34.878 I/cover   ( 4393): cancel 938 244
+12-31 22:34:35.561 I/gfrox   ( 4393): ussd asked you to choose
+12-31 22:34:35.561 I/cover   ( 4393): state choose Safaricom [Data Bundles, Voice Bundles]
+12-31 22:34:35.595 I/cover   ( 4393): cancel 938 244
+12-31 22:34:35.596 I/cover   ( 4393): opt-1 540 733
+12-31 22:34:35.596 I/cover   ( 4393): opt-2 540 877
+12-31 22:34:37.744 I/fakeussd( 4393): offers=cancelled
+12-31 22:34:37.947 I/cover   ( 4393): sweep visible=true covered=false dialog=false
+12-31 22:34:38.733 I/cover   ( 4393): sweep visible=true covered=false dialog=false
+12-31 22:34:38.934 I/cover   ( 4393): sweep visible=true covered=false dialog=false
+12-31 22:34:39.737 I/cover   ( 4393): sweep visible=true covered=false dialog=false
+12-31 22:34:40.743 I/cover   ( 4393): sweep visible=true covered=false dialog=false
+12-31 22:34:41.749 I/cover   ( 4393): sweep visible=true covered=false dialog=false
+12-31 22:34:42.754 I/cover   ( 4393): sweep visible=true covered=false dialog=false
