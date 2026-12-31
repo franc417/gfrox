@@ -46,6 +46,10 @@ extra = [f"F00000001A Confirmed. Ksh 1.00 from your M-PESA has been used to full
          f"F00000002B Confirmed. {k(bal - 1 + 100)} sent to MARY WANJIKU 0722000000 {when(now - 15000)}. New M-PESA balance is Ksh0.00. Transaction cost, Ksh0.00.",
          "F00000002B Confirmed. Fuliza M-PESA amount is Ksh 100.00. Access Fee charged Ksh 1.00. Total Fuliza M-PESA outstanding amount is Ksh101.00 due on 25/01/27."]
 out += [(body, now - 20000 + j * 5000) for j, body in enumerate(extra)]
+# Money arrives while 101 is owed; Fuliza's text is stamped a minute earlier, as a slow phone clock does.
+out += [(f"G00000003C Confirmed.You have received Ksh400.00 from PETER N 0700123456 {when(now - 4000)} New M-PESA balance is Ksh400.00.", now - 3000),
+        ("G00000003C Confirmed. Ksh 101.00 from your M-PESA has been used to fully pay your outstanding Fuliza M-PESA. "
+         "Available Fuliza M-PESA limit is Ksh 1,000.00. M-PESA balance is Ksh299.00.", now - 75000)]
 if len(sys.argv) > 2 and sys.argv[2] == "content":
     for body, t in out[-60:]:
         quoted = "'" + body.replace("'", "'\\''") + "'"
